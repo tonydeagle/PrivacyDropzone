@@ -6,8 +6,8 @@
 
 <p align="center">
   Drop a file in. Get it back without the metadata.<br>
-  <a href="https://tonydeagle.github.io/Privacy-Dropzone/">Website</a> ·
-  <a href="https://github.com/tonydeagle/Privacy-Dropzone/releases">Download</a>
+  <a href="https://tonydeagle.github.io/PrivacyDropzone/">Website</a> ·
+  <a href="https://github.com/tonydeagle/PrivacyDropzone/releases">Download</a>
 </p>
 
 <p align="center">
@@ -30,7 +30,7 @@ Privacy Dropzone is a small native Linux app that removes GPS coordinates, camer
 
 ### Prebuilt binary
 
-Download `privacy-dropzone-<version>-x86_64-linux.tar.gz` from the [releases page](https://github.com/tonydeagle/Privacy-Dropzone/releases). You need GTK4 and libadwaita installed (they are already present on most GNOME and KDE desktops).
+Download `privacy-dropzone-<version>-x86_64-linux.tar.gz` from the [releases page](https://github.com/tonydeagle/PrivacyDropzone/releases). You need GTK4 and libadwaita installed (they are already present on most GNOME and KDE desktops).
 
 ```sh
 tar xzf privacy-dropzone-*-x86_64-linux.tar.gz
@@ -50,8 +50,8 @@ sudo dnf install gtk4-devel libadwaita-devel dbus-devel
 # Debian / Ubuntu
 sudo apt install libgtk-4-dev libadwaita-1-dev libdbus-1-dev pkgconf
 
-git clone https://github.com/tonydeagle/Privacy-Dropzone.git
-cd Privacy-Dropzone
+git clone https://github.com/tonydeagle/PrivacyDropzone.git
+cd PrivacyDropzone
 cargo build --release
 ```
 

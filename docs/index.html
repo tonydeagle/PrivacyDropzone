@@ -145,7 +145,7 @@
       <li><a href="#how">How it works</a></li>
       <li><a href="#cli">Command line</a></li>
       <li><a href="#install">Install</a></li>
-      <li><a href="https://github.com/tonydeagle/Privacy-Dropzone">GitHub</a></li>
+      <li><a href="https://github.com/tonydeagle/PrivacyDropzone">GitHub</a></li>
     </ul>
   </div>
 </nav>
@@ -156,8 +156,8 @@
     <h1>Drop a file in.<br>Get it back without the metadata.</h1>
     <p class="lede">Privacy Dropzone is a small native Linux app that removes GPS coordinates, camera details, timestamps and document authorship from photos and PDFs. It runs locally and has no networking code.</p>
     <div class="cta">
-      <a class="btn primary" href="https://github.com/tonydeagle/Privacy-Dropzone/releases/tag/v1.0.0">Get v1.0.0</a>
-      <a class="btn" href="https://github.com/tonydeagle/Privacy-Dropzone">View source</a>
+      <a class="btn primary" href="https://github.com/tonydeagle/PrivacyDropzone/releases/tag/v1.0.0">Get v1.0.0</a>
+      <a class="btn" href="https://github.com/tonydeagle/PrivacyDropzone">View source</a>
     </div>
   </div>
   <img class="shot" src="screenshots/queue.png" width="920" height="1080" alt="Privacy Dropzone window with five queued files. Two JPEGs are flagged 'GPS Found' with 8 EXIF tags, a PNG has 4 EXIF tags, and two PDFs are flagged 'PDF Metadata'.">
@@ -296,12 +296,12 @@
 <pre><span class="c"># Arch / CachyOS</span>
 <span class="p">$ </span>sudo pacman -S gtk4 libadwaita pkgconf
 <span class="c"># Fedora</span>
-<span class="p">$ </span>sudo dnf install gtk4-devel libadwaita-devel
+<span class="p">$ </span>sudo dnf install gtk4-devel libadwaita-devel dbus-devel
 <span class="c"># Debian / Ubuntu</span>
-<span class="p">$ </span>sudo apt install libgtk-4-dev libadwaita-1-dev pkgconf
+<span class="p">$ </span>sudo apt install libgtk-4-dev libadwaita-1-dev libdbus-1-dev pkgconf
 
-<span class="p">$ </span>git clone https://github.com/tonydeagle/Privacy-Dropzone.git
-<span class="p">$ </span>cd Privacy-Dropzone
+<span class="p">$ </span>git clone https://github.com/tonydeagle/PrivacyDropzone.git
+<span class="p">$ </span>cd PrivacyDropzone
 <span class="p">$ </span>cargo build --release
 <span class="p">$ </span>./target/release/privacy-dropzone</pre>
     </div>
@@ -320,8 +320,8 @@
 
 <footer>
   <div class="wrap">
-    <span>Privacy Dropzone v1.0.1. Native Rust, GTK4 and libadwaita. MIT OR Apache-2.0.</span>
-    <a href="https://github.com/tonydeagle/Privacy-Dropzone">github.com/tonydeagle/Privacy-Dropzone</a>
+    <span>Privacy Dropzone v1.0.2. Native Rust, GTK4 and libadwaita. MIT OR Apache-2.0.</span>
+    <a href="https://github.com/tonydeagle/PrivacyDropzone">github.com/tonydeagle/PrivacyDropzone</a>
   </div>
 </footer>
 

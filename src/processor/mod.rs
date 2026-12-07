@@ -187,6 +187,21 @@ fn publish(
     bytes: &[u8],
     mode: u32,
 ) -> Result<PathBuf> {
+    let replaces_existing = || {
+        let mut name = OsString::from(stem);
+        name.push(".");
+        name.push(ext);
+        dir.join(name).exists()
+    };
+    if in_document_portal(dir)
+        && !(matches!(destination, Destination::Replace(_)) && replaces_existing())
+    {
+        // The portal only exposes the shared file itself: a new sibling would
+        // be accepted but never reach the user's real folder.
+        return Err(Error::Invalid(
+            "no write access to this file's folder from the sandbox; choose an output folder instead",
+        ));
+    }
     let (temp, mut file) = Temp::create(dir)?;
     file.write_all(bytes)?;
     // Mirror the source's permission bits rather than widening or narrowing them.
@@ -225,6 +240,23 @@ fn publish(
         return Ok(target);
     }
     Err(Error::Invalid("output names exhausted"))
+}
+
+/// Whether `dir` is inside the xdg-document-portal mount (`/run/user/<uid>/doc`
+/// or `/run/flatpak/doc`), where a sandboxed app sees files it was handed
+/// without access to their real folder.
+fn in_document_portal(dir: &Path) -> bool {
+    let inside = |rest: &Path, depth: usize| rest.components().count() >= depth;
+    if let Ok(rest) = dir.strip_prefix("/run/flatpak/doc") {
+        return inside(rest, 1);
+    }
+    let Ok(rest) = dir.strip_prefix("/run/user") else {
+        return false;
+    };
+    let mut parts = rest.components();
+    parts.next().is_some()
+        && parts.next().is_some_and(|c| c.as_os_str() == "doc")
+        && inside(parts.as_path(), 1)
 }
 
 /// Publish a new, never-replacing output next to `source` (used by the GUI).

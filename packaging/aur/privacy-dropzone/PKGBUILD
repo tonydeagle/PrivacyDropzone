@@ -1,0 +1,46 @@
+# Maintainer: tonydeagle
+
+pkgname=privacy-dropzone
+pkgver=1.0.1
+pkgrel=1
+pkgdesc='Offline GTK4 app for stripping metadata from photos and PDFs'
+arch=('x86_64' 'aarch64')
+url='https://github.com/tonydeagle/PrivacyDropzone'
+license=('MIT OR Apache-2.0')
+depends=('gtk4' 'libadwaita' 'dbus' 'glib2' 'pango' 'gcc-libs' 'glibc' 'hicolor-icon-theme')
+makedepends=('cargo')
+conflicts=('privacy-dropzone-bin')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('29203be57abdb7250ea92561005275be909a76b0a3f2a850993a7fa90b3fc094')
+
+_srcdir=PrivacyDropzone-$pkgver
+_id=io.github.tonydeagle.PrivacyDropzone
+
+prepare() {
+  cd "$_srcdir"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc --print host-tuple)"
+}
+
+build() {
+  cd "$_srcdir"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo build --frozen --release
+}
+
+check() {
+  cd "$_srcdir"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo test --frozen
+}
+
+package() {
+  cd "$_srcdir"
+  install -Dm755 target/release/privacy-dropzone -t "$pkgdir/usr/bin"
+  install -Dm644 "data/$_id.desktop" -t "$pkgdir/usr/share/applications"
+  install -Dm644 "data/$_id.metainfo.xml" -t "$pkgdir/usr/share/metainfo"
+  install -Dm644 "data/icons/$_id.svg" -t "$pkgdir/usr/share/icons/hicolor/scalable/apps"
+  install -Dm644 README.md -t "$pkgdir/usr/share/doc/$pkgname"
+  install -Dm644 LICENSE-MIT LICENSE-APACHE -t "$pkgdir/usr/share/licenses/$pkgname"
+}

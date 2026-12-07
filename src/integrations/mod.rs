@@ -11,6 +11,12 @@ pub enum FileManager {
     Thunar,
 }
 
+/// File-manager actions and launchers live on the host, which a Flatpak sandbox
+/// can neither see nor write to, so integrations are unavailable there.
+pub fn supported() -> bool {
+    !std::path::Path::new("/.flatpak-info").exists()
+}
+
 pub fn detect_file_managers() -> Vec<FileManager> {
     env::var_os("PATH").map_or_else(Vec::new, |path| detect_in(&path))
 }

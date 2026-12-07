@@ -34,26 +34,26 @@
     <binary>privacy-dropzone</binary>
   </provides>
 
-  <url type="homepage">https://tonydeagle.github.io/Privacy-Dropzone/</url>
-  <url type="bugtracker">https://github.com/tonydeagle/Privacy-Dropzone/issues</url>
-  <url type="vcs-browser">https://github.com/tonydeagle/Privacy-Dropzone</url>
+  <url type="homepage">https://tonydeagle.github.io/PrivacyDropzone/</url>
+  <url type="bugtracker">https://github.com/tonydeagle/PrivacyDropzone/issues</url>
+  <url type="vcs-browser">https://github.com/tonydeagle/PrivacyDropzone</url>
 
   <screenshots>
     <screenshot type="default">
       <caption>Drop files onto the window</caption>
-      <image>https://raw.githubusercontent.com/tonydeagle/Privacy-Dropzone/main/docs/screenshots/dropzone-empty.png</image>
+      <image>https://raw.githubusercontent.com/tonydeagle/PrivacyDropzone/main/docs/screenshots/dropzone-empty.png</image>
     </screenshot>
     <screenshot>
       <caption>Review the metadata found in each file</caption>
-      <image>https://raw.githubusercontent.com/tonydeagle/Privacy-Dropzone/main/docs/screenshots/queue.png</image>
+      <image>https://raw.githubusercontent.com/tonydeagle/PrivacyDropzone/main/docs/screenshots/queue.png</image>
     </screenshot>
     <screenshot>
       <caption>Cleaned copies are saved next to the originals</caption>
-      <image>https://raw.githubusercontent.com/tonydeagle/Privacy-Dropzone/main/docs/screenshots/cleaned.png</image>
+      <image>https://raw.githubusercontent.com/tonydeagle/PrivacyDropzone/main/docs/screenshots/cleaned.png</image>
     </screenshot>
     <screenshot>
       <caption>Add right-click actions to your file manager</caption>
-      <image>https://raw.githubusercontent.com/tonydeagle/Privacy-Dropzone/main/docs/screenshots/integrations.png</image>
+      <image>https://raw.githubusercontent.com/tonydeagle/PrivacyDropzone/main/docs/screenshots/integrations.png</image>
     </screenshot>
   </screenshots>
 
@@ -74,6 +74,16 @@
   </supports>
 
   <releases>
+    <release version="1.0.2" date="2026-12-07">
+      <description>
+        <p>Flatpak support.</p>
+        <ul>
+          <li>Files in folders the app cannot write to now fail with a clear message instead of reporting success</li>
+          <li>The desktop integrations button is hidden when running as a Flatpak, where file-manager actions cannot be installed</li>
+          <li>The project moved to github.com/tonydeagle/PrivacyDropzone</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.0.1" date="2026-12-07">
       <description>
         <p>Packaging release.</p>

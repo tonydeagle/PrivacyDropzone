@@ -1,0 +1,24 @@
+# Maintainer: tonydeagle
+
+pkgname=privacy-dropzone-bin
+_pkgname=privacy-dropzone
+pkgver=1.0.1
+pkgrel=1
+pkgdesc='Offline GTK4 app for stripping metadata from photos and PDFs (prebuilt binary)'
+arch=('x86_64')
+url='https://github.com/tonydeagle/PrivacyDropzone'
+license=('MIT OR Apache-2.0')
+depends=('gtk4' 'libadwaita' 'dbus' 'glib2' 'pango' 'gcc-libs' 'glibc' 'hicolor-icon-theme')
+provides=("$_pkgname=$pkgver")
+conflicts=("$_pkgname")
+options=('!strip' '!debug')
+source=("$url/releases/download/v$pkgver/$_pkgname-$pkgver-x86_64-linux.tar.gz")
+sha256sums=('30f51d8d27ec1d59e428aa1e31876ac684ccaf0b7c41b34703e5c7490707204f')
+
+package() {
+  cd "$_pkgname-$pkgver-x86_64-linux"
+  install -Dm755 bin/privacy-dropzone -t "$pkgdir/usr/bin"
+  cp -r share "$pkgdir/usr/"
+  install -Dm644 README.md -t "$pkgdir/usr/share/doc/$_pkgname"
+  install -Dm644 LICENSE-MIT LICENSE-APACHE -t "$pkgdir/usr/share/licenses/$_pkgname"
+}

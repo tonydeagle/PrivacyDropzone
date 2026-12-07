@@ -368,6 +368,7 @@ impl DropzoneWindow {
         let settings_btn = gtk4::Button::builder()
             .icon_name("emblem-system-symbolic")
             .tooltip_text("Desktop Integrations")
+            .visible(crate::integrations::supported())
             .build();
 
         let header = adw::HeaderBar::builder()

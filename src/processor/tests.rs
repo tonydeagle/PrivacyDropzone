@@ -447,3 +447,24 @@ fn hostile_filenames_are_cleaned_beside_the_original() {
         assert_eq!(fs::read(&path).unwrap(), image_bytes(ImageFormat::Jpeg));
     }
 }
+
+#[test]
+fn detects_document_portal_folders() {
+    for dir in [
+        "/run/user/1000/doc/GAmbqdZdWo4uUrEYIxXoGA",
+        "/run/user/1000/doc/GAmbqdZdWo4uUrEYIxXoGA/sub",
+        "/run/flatpak/doc/GAmbqdZdWo4uUrEYIxXoGA",
+    ] {
+        assert!(in_document_portal(Path::new(dir)), "{dir}");
+    }
+    for dir in [
+        "/run/user/1000/doc",
+        "/run/user/1000/docs/x",
+        "/home/user/run/user/1000/doc/x",
+        "/run/media/user/Drive",
+        "run/user/1000/doc/x",
+        ".",
+    ] {
+        assert!(!in_document_portal(Path::new(dir)), "{dir}");
+    }
+}
