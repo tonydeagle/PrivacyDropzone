@@ -15,3 +15,6 @@ lopdf = { version = "0.48", default-features = false }
 notify-rust = { version = "4", default-features = false, features = ["d"] }
 async-channel = "2"
 thiserror = "2"
+roxmltree = "0.21"
+tempfile = "3"
+rustix = { version = "1", features = ["fs"] }

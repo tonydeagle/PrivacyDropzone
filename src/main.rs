@@ -1,3 +1,4 @@
+pub mod integrations;
 mod processor;
 
 use std::{fs, path::PathBuf, process::ExitCode};
