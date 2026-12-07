@@ -36,10 +36,11 @@ modules:
       - install -Dm644 data/icons/${FLATPAK_ID}.svg -t ${FLATPAK_DEST}/share/icons/hicolor/scalable/apps
       - install -Dm644 LICENSE-MIT LICENSE-APACHE -t ${FLATPAK_DEST}/share/licenses/${FLATPAK_ID}
     sources:
-      - type: dir
-        path: ../..
-        skip:
-          - target
-          - .flatpak-builder
-          - packaging/flatpak/build-dir
+      - type: git
+        url: https://github.com/tonydeagle/PrivacyDropzone.git
+        tag: v1.0.2
+        commit: d1e4db3efb0841bfe465c52baa09970bd9b6070c
+        x-checker-data:
+          type: git
+          tag-pattern: ^v([\d.]+)$
       - cargo-sources.json
