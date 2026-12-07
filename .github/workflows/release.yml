@@ -1,0 +1,64 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgtk-4-dev libadwaita-1-dev pkgconf \
+            appstream desktop-file-utils
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Check tag matches Cargo.toml version
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match Cargo.toml version $version" >&2
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Validate metadata
+        run: |
+          desktop-file-validate data/*.desktop
+          appstreamcli validate --no-net data/*.metainfo.xml
+
+      - name: Test
+        run: cargo test --locked
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Package
+        run: |
+          id=io.github.tonydeagle.PrivacyDropzone
+          name="privacy-dropzone-${VERSION}-x86_64-linux"
+          root="dist/$name"
+          install -Dm755 target/release/privacy-dropzone "$root/bin/privacy-dropzone"
+          install -Dm644 "data/$id.desktop" "$root/share/applications/$id.desktop"
+          install -Dm644 "data/$id.metainfo.xml" "$root/share/metainfo/$id.metainfo.xml"
+          install -Dm644 "data/icons/$id.svg" "$root/share/icons/hicolor/scalable/apps/$id.svg"
+          install -Dm644 -t "$root" README.md LICENSE-MIT LICENSE-APACHE
+          tar -C dist -czf "dist/$name.tar.gz" "$name"
+          (cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/*.tar.gz
+            dist/*.sha256

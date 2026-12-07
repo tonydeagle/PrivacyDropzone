@@ -1,0 +1,108 @@
+<p align="center">
+  <img src="data/icons/io.github.tonydeagle.PrivacyDropzone.svg" width="128" alt="">
+</p>
+
+<h1 align="center">Privacy Dropzone</h1>
+
+<p align="center">
+  Drop a file in. Get it back without the metadata.<br>
+  <a href="https://tonydeagle.github.io/Privacy-Dropzone/">Website</a> ·
+  <a href="https://github.com/tonydeagle/Privacy-Dropzone/releases">Download</a>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/queue.png" width="420" alt="The Privacy Dropzone window with queued files and the metadata found in each">
+</p>
+
+Privacy Dropzone is a small native Linux app that removes GPS coordinates, camera details, timestamps and document authorship from photos and PDFs. It is a single Rust binary built with GTK4 and libadwaita. It runs entirely on your computer and contains no networking code.
+
+## Features
+
+- **Lossless image stripping.** Removes EXIF, XMP and IPTC from JPEG, PNG and WebP at the byte level, so pixels are not re-encoded.
+- **PDF scrubbing.** Removes the document info dictionary and XMP metadata, then saves with object-stream compression.
+- **Shows what it finds.** Each queued file is labelled with what it contains: GPS location, EXIF tag count, camera make and model, PDF metadata.
+- **Convert and compress.** Convert images to JPG or WebP with a quality slider, and optionally shrink them to a maximum size.
+- **Merge PDFs** into one `merged_clean.pdf`, in the order you choose.
+- **Never touches originals.** Cleaned copies are saved as `photo_clean.jpg`, `photo_clean_1.jpg` and so on. Files are written to a temporary file and renamed into place, so an interrupted run never leaves a half-written file.
+- **File manager actions** for Dolphin, Nautilus, Nemo and Thunar, installed per user from the app with no root access.
+
+## Install
+
+### Prebuilt binary
+
+Download `privacy-dropzone-<version>-x86_64-linux.tar.gz` from the [releases page](https://github.com/tonydeagle/Privacy-Dropzone/releases). You need GTK4 and libadwaita installed (they are already present on most GNOME and KDE desktops).
+
+```sh
+tar xzf privacy-dropzone-*-x86_64-linux.tar.gz
+cd privacy-dropzone-*-x86_64-linux
+sudo cp -r bin share /usr/local/
+```
+
+### Build from source
+
+You need Rust 1.92 or newer and the GTK4 and libadwaita development packages.
+
+```sh
+# Arch / CachyOS
+sudo pacman -S gtk4 libadwaita pkgconf
+# Fedora
+sudo dnf install gtk4-devel libadwaita-devel
+# Debian / Ubuntu
+sudo apt install libgtk-4-dev libadwaita-1-dev pkgconf
+
+git clone https://github.com/tonydeagle/Privacy-Dropzone.git
+cd Privacy-Dropzone
+cargo build --release
+```
+
+To add it to your application menu with its icon:
+
+```sh
+id=io.github.tonydeagle.PrivacyDropzone
+sudo install -Dm755 target/release/privacy-dropzone /usr/local/bin/privacy-dropzone
+sudo install -Dm644 data/$id.desktop /usr/local/share/applications/$id.desktop
+sudo install -Dm644 data/$id.metainfo.xml /usr/local/share/metainfo/$id.metainfo.xml
+sudo install -Dm644 data/icons/$id.svg /usr/local/share/icons/hicolor/scalable/apps/$id.svg
+```
+
+## Command line
+
+Every feature also works from the terminal. Put `--` before file names so names starting with `-` are treated as files.
+
+```sh
+# Show what metadata an image contains
+privacy-dropzone --inspect -- beach_trip.jpg
+
+# Clean without opening the window (shows a desktop notification)
+privacy-dropzone --quick-clean -- beach_trip.jpg
+
+# Convert to WebP, fit inside 1920×1920, write to another folder
+privacy-dropzone --quick-clean --format webp --max-dimension 1920 --output-dir ~/Shared -- *.jpg
+
+# Merge PDFs in argument order into merged_clean.pdf
+privacy-dropzone --merge -- cover.pdf report.pdf appendix.pdf
+
+# Open the window with files queued (sent to the running window if one is open)
+privacy-dropzone -- photo.jpg scan.pdf
+```
+
+| Option | Description |
+| --- | --- |
+| `--quick-clean` | Clean files without opening the window, then show a desktop notification. |
+| `--inspect` | Print an EXIF summary for each image. |
+| `--merge` | Merge PDFs in argument order into `merged_clean.pdf`. |
+| `--format jpg\|webp` | Convert images while cleaning. |
+| `--max-dimension N` | Shrink images to fit inside an N×N square. Smaller images are not enlarged. |
+| `--output-dir DIR` | Save output files in this existing folder. |
+| `--overwrite` | Replace the output file instead of making a numbered copy. When cleaning without converting, this replaces the original atomically. Off by default. |
+
+## License
+
+Licensed under either of
+
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
+- MIT license ([LICENSE-MIT](LICENSE-MIT))
+
+at your option.
+
+Unless you explicitly state otherwise, any contribution you submit for inclusion in this project shall be dual licensed as above, without any additional terms or conditions.

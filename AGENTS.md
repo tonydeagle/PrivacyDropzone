@@ -14,7 +14,7 @@ Privacy Dropzone is a fast, minimal, 100% offline Linux desktop utility for stri
 ---
 
 ## 2. Dependencies (`Cargo.toml`)
-Requires Rust `1.85+` and system dev packages (`gtk4`, `libadwaita`, `pkgconf`).
+Requires Rust `1.92+` and system dev packages (`gtk4`, `libadwaita`, `pkgconf`).
 
 - `gtk4` (`0.11.5`, package `"gtk4"`) + `libadwaita` (`0.9.2`, package `"libadwaita"`)
 - `clap` (`4`, features `["derive"]`) — CLI argument parsing (must handle `--` end-of-options for filenames starting with `-`)

@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="shield" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#62a0ea"/>
+      <stop offset="1" stop-color="#1c71d8"/>
+    </linearGradient>
+    <linearGradient id="shieldEdge" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1c71d8"/>
+      <stop offset="1" stop-color="#1a5fb4"/>
+    </linearGradient>
+  </defs>
+  <!-- base / depth -->
+  <path d="M64 14 108 30v34c0 25-18.5 45.5-44 52-25.5-6.5-44-27-44-52V30z" fill="url(#shieldEdge)" transform="translate(0 4)"/>
+  <!-- shield face -->
+  <path d="M64 14 108 30v34c0 25-18.5 45.5-44 52-25.5-6.5-44-27-44-52V30z" fill="url(#shield)"/>
+  <path d="M64 14 108 30v4L64 18 20 34v-4z" fill="#ffffff" opacity="0.25"/>
+  <!-- document -->
+  <path d="M47 38h24l12 12v38a4 4 0 0 1-4 4H47a4 4 0 0 1-4-4V42a4 4 0 0 1 4-4z" fill="#ffffff"/>
+  <path d="M71 38v8a4 4 0 0 0 4 4h8z" fill="#c0bfbc"/>
+  <!-- metadata lines being cleared -->
+  <rect x="50" y="56" width="18" height="4" rx="2" fill="#99c1f1"/>
+  <rect x="50" y="65" width="26" height="4" rx="2" fill="#99c1f1" opacity="0.6"/>
+  <rect x="50" y="74" width="12" height="4" rx="2" fill="#99c1f1" opacity="0.3"/>
+  <!-- check badge -->
+  <circle cx="80" cy="84" r="15" fill="#2ec27e"/>
+  <circle cx="80" cy="84" r="15" fill="none" stroke="#ffffff" stroke-width="3"/>
+  <path d="m73 84 5 5 9-10" fill="none" stroke="#ffffff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

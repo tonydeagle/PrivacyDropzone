@@ -1,8 +1,16 @@
 [package]
 name = "privacy-dropzone"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2024"
 rust-version = "1.92"
+description = "Offline GTK4 app for stripping metadata from photos and PDFs"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/tonydeagle/Privacy-Dropzone"
+homepage = "https://tonydeagle.github.io/Privacy-Dropzone/"
+readme = "README.md"
+keywords = ["metadata", "exif", "privacy", "pdf", "gtk4"]
+categories = ["multimedia::images", "command-line-utilities"]
+exclude = ["/docs", "/target", "/.github"]
 
 [dependencies]
 gtk4 = { version = "=0.11.5", features = ["v4_6"] }

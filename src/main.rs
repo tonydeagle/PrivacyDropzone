@@ -67,6 +67,8 @@ fn main() -> ExitCode {
         }
         let summary = format!("{} cleaned, {} failed", cli.files.len() - failed, failed);
         if let Err(e) = Notification::new()
+            .appname("Privacy Dropzone")
+            .icon(ui::APP_ID)
             .summary("Privacy Dropzone")
             .body(&summary)
             .show()

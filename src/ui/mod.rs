@@ -13,7 +13,7 @@ use std::{
 use gtk4::{gdk, gio, prelude::*};
 use libadwaita as adw;
 
-pub const APP_ID: &str = "io.github.privacy_dropzone";
+pub const APP_ID: &str = "io.github.tonydeagle.PrivacyDropzone";
 
 const APP_CSS: &str = r#"
 .dropzone-active {
@@ -135,6 +135,7 @@ pub fn run(initial_files: Vec<PathBuf>) -> ExitCode {
         .build();
 
     app.connect_startup(|_| {
+        gtk4::Window::set_default_icon_name(APP_ID);
         load_css();
     });
 

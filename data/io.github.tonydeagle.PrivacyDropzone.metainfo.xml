@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.tonydeagle.PrivacyDropzone</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT OR Apache-2.0</project_license>
+
+  <name>Privacy Dropzone</name>
+  <summary>Strip metadata from photos and PDFs offline</summary>
+
+  <developer id="io.github.tonydeagle">
+    <name>tonydeagle</name>
+  </developer>
+
+  <description>
+    <p>
+      Privacy Dropzone removes GPS coordinates, camera details, timestamps and
+      document authorship from photos and PDFs. Drop files onto the window,
+      see what each one contains, and clean them all with one click.
+      Everything happens on your computer, and the app has no networking code.
+    </p>
+    <ul>
+      <li>Lossless EXIF, XMP and IPTC removal for JPEG, PNG and WebP, without re-encoding pixels</li>
+      <li>PDF document info and XMP metadata scrubbing</li>
+      <li>Shows GPS, camera and date details found in each file before cleaning</li>
+      <li>Optional conversion to JPG or WebP and resizing to a maximum size</li>
+      <li>Merge several PDFs into one cleaned file</li>
+      <li>Originals are never changed: cleaned copies are saved next to them</li>
+      <li>Right-click actions for Dolphin, Nautilus, Nemo and Thunar</li>
+    </ul>
+  </description>
+
+  <launchable type="desktop-id">io.github.tonydeagle.PrivacyDropzone.desktop</launchable>
+  <provides>
+    <binary>privacy-dropzone</binary>
+  </provides>
+
+  <url type="homepage">https://tonydeagle.github.io/Privacy-Dropzone/</url>
+  <url type="bugtracker">https://github.com/tonydeagle/Privacy-Dropzone/issues</url>
+  <url type="vcs-browser">https://github.com/tonydeagle/Privacy-Dropzone</url>
+
+  <screenshots>
+    <screenshot type="default">
+      <caption>Drop files onto the window</caption>
+      <image>https://raw.githubusercontent.com/tonydeagle/Privacy-Dropzone/main/docs/screenshots/dropzone-empty.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Review the metadata found in each file</caption>
+      <image>https://raw.githubusercontent.com/tonydeagle/Privacy-Dropzone/main/docs/screenshots/queue.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Cleaned copies are saved next to the originals</caption>
+      <image>https://raw.githubusercontent.com/tonydeagle/Privacy-Dropzone/main/docs/screenshots/cleaned.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Add right-click actions to your file manager</caption>
+      <image>https://raw.githubusercontent.com/tonydeagle/Privacy-Dropzone/main/docs/screenshots/integrations.png</image>
+    </screenshot>
+  </screenshots>
+
+  <branding>
+    <color type="primary" scheme_preference="light">#99c1f1</color>
+    <color type="primary" scheme_preference="dark">#1a5fb4</color>
+  </branding>
+
+  <content_rating type="oars-1.1"/>
+
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+    <control>touch</control>
+  </supports>
+
+  <releases>
+    <release version="1.0.1" date="2026-12-07">
+      <description>
+        <p>Packaging release.</p>
+        <ul>
+          <li>New application ID io.github.tonydeagle.PrivacyDropzone</li>
+          <li>New app icon, desktop entry and AppStream metadata</li>
+          <li>Licensed under MIT OR Apache-2.0</li>
+        </ul>
+      </description>
+    </release>
+    <release version="1.0.0" date="2026-12-07">
+      <description>
+        <p>First stable release.</p>
+      </description>
+    </release>
+  </releases>
+</component>
