@@ -2,7 +2,7 @@ pub mod integrations;
 mod processor;
 mod ui;
 
-use std::{fs, path::PathBuf, process::ExitCode};
+use std::{path::PathBuf, process::ExitCode};
 
 use clap::{ArgGroup, Parser, ValueEnum};
 use image::ImageFormat;
@@ -83,7 +83,7 @@ fn main() -> ExitCode {
         }
     } else if cli.inspect {
         for path in cli.files {
-            match fs::read(&path)
+            match processor::read_regular(&path)
                 .map_err(processor::Error::from)
                 .and_then(|b| processor::image_clean::inspect(&b))
             {

@@ -1,8 +1,8 @@
 use std::{
     cell::RefCell,
-    ffi::{OsStr, OsString},
+    ffi::OsStr,
     fs,
-    io::{self, Write},
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     rc::Rc,
     thread,
@@ -12,8 +12,6 @@ use gtk4::{gdk, gio, glib, pango, prelude::*};
 use image::{DynamicImage, ImageFormat, codecs::jpeg::JpegEncoder, imageops::FilterType};
 use libadwaita::{self as adw, prelude::AdwApplicationWindowExt};
 use lopdf::Document;
-use rustix::fs::{CWD, RenameFlags, renameat_with};
-use tempfile::NamedTempFile;
 
 use crate::{
     processor::{self, MetadataSummary, Options},
@@ -220,7 +218,7 @@ impl QueueModel {
 }
 
 fn inspect_file(path: &Path, kind: FileKind) -> FileMetadata {
-    let bytes = match fs::read(path) {
+    let bytes = match processor::read_regular(path) {
         Ok(b) => b,
         Err(e) => return FileMetadata::Error(e.to_string()),
     };
@@ -255,41 +253,14 @@ fn inspect_pdf(bytes: &[u8]) -> FileMetadata {
     })
 }
 
-fn publish_non_destructive(dir: &Path, stem: &OsStr, ext: &OsStr, bytes: &[u8]) -> io::Result<PathBuf> {
-    let mut tmp = NamedTempFile::new_in(dir)?;
-    tmp.write_all(bytes)?;
-    tmp.as_file().sync_all()?;
-    let tmp_path = tmp.into_temp_path();
-
-    for index in 0u64.. {
-        let mut name = OsString::from(stem);
-        name.push("_clean");
-        if index > 0 {
-            name.push(format!("_{index}"));
-        }
-        name.push(".");
-        name.push(ext);
-        let target = dir.join(name);
-        match renameat_with(CWD, &*tmp_path, CWD, &target, RenameFlags::NOREPLACE) {
-            Ok(()) => {
-                // Rename succeeded; forget TempPath so Drop does not try to unlink the old path.
-                let _ = tmp_path.keep();
-                return Ok(target);
-            }
-            Err(err) if io::Error::from(err).kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(err) => return Err(io::Error::from(err)),
-        }
-    }
-    Err(io::Error::other("output names exhausted"))
-}
-
 fn convert_jpeg_with_quality(
     path: &Path,
     quality: u8,
     max_dimension: Option<u32>,
 ) -> Result<PathBuf, String> {
-    let input = fs::read(path).map_err(|e| e.to_string())?;
-    let mut img = image::load_from_memory(&input).map_err(|e| e.to_string())?;
+    let input = processor::read_input(path).map_err(|e| e.to_string())?;
+    let mode = input.metadata.mode();
+    let mut img = image::load_from_memory(&input.bytes).map_err(|e| e.to_string())?;
     if let Some(limit) = max_dimension {
         if limit == 0 {
             return Err("maximum dimension must be positive".into());
@@ -303,9 +274,7 @@ fn convert_jpeg_with_quality(
     let mut encoder = JpegEncoder::new_with_quality(&mut encoded, quality.clamp(1, 100));
     encoder.encode_image(&rgb).map_err(|e| e.to_string())?;
 
-    let dir = path.parent().unwrap_or_else(|| Path::new("."));
-    let stem = path.file_stem().ok_or_else(|| "missing filename".to_string())?;
-    publish_non_destructive(dir, stem, OsStr::new("jpg"), &encoded).map_err(|e| e.to_string())
+    processor::publish_beside(path, OsStr::new("jpg"), &encoded, mode).map_err(|e| e.to_string())
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1573,6 +1542,24 @@ mod tests {
         let decoded = image::load_from_memory(&high_bytes).unwrap();
         assert_eq!((decoded.width(), decoded.height()), (32, 24));
         assert_eq!(fs::read(&src).unwrap(), bytes);
+    }
+
+    #[test]
+    fn jpeg_conversion_rejects_fifos_and_keeps_source_permissions() {
+        use rustix::fs::{CWD, FileType, Mode, mknodat};
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let fifo = dir.path().join("pipe.jpg");
+        mknodat(CWD, &fifo, FileType::Fifo, Mode::from_raw_mode(0o600), 0).unwrap();
+        // Would block forever in open(2) before the fix.
+        assert!(convert_jpeg_with_quality(&fifo, 80, None).is_err());
+        assert!(matches!(inspect_file(&fifo, FileKind::Jpg), FileMetadata::Error(_)));
+
+        let src = dir.path().join("shared.jpg");
+        fs::write(&src, sample_jpeg_with_gps()).unwrap();
+        fs::set_permissions(&src, fs::Permissions::from_mode(0o644)).unwrap();
+        let out = convert_jpeg_with_quality(&src, 80, None).unwrap();
+        assert_eq!(fs::metadata(out).unwrap().mode() & 0o777, 0o644);
     }
 
     #[test]

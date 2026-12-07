@@ -2,15 +2,21 @@ pub mod image_clean;
 pub mod pdf_clean;
 
 use std::{
-    ffi::{CString, OsStr, OsString},
-    fs::{self, File, OpenOptions},
-    io::{self, Write},
-    os::unix::{ffi::OsStrExt, fs::OpenOptionsExt},
+    cell::RefCell,
+    collections::HashSet,
+    ffi::{OsStr, OsString},
+    fs::{self, File, Metadata, OpenOptions, Permissions},
+    io::{self, Read, Write},
+    os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
 
 use image::ImageFormat;
+use rustix::{
+    fs::{CWD, OFlags, RenameFlags, renameat_with},
+    io::Errno,
+};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -47,6 +53,53 @@ pub struct Options {
     pub max_dimension: Option<u32>,
 }
 
+/// An input file read in full, with the metadata of the file that was opened.
+pub struct Input {
+    pub bytes: Vec<u8>,
+    pub metadata: Metadata,
+}
+
+impl Input {
+    fn mode(&self) -> u32 {
+        self.metadata.mode() & 0o777
+    }
+
+    fn id(&self) -> FileId {
+        file_id(&self.metadata)
+    }
+}
+
+/// Read a regular file. FIFOs, sockets and devices are refused instead of
+/// blocking forever (FIFO) or reading without end (`/dev/zero`). Opening with
+/// `O_NONBLOCK` keeps `open(2)` on a FIFO from waiting for a writer; the flag
+/// has no effect on reads from regular files.
+pub fn read_input(path: &Path) -> io::Result<Input> {
+    let mut file = OpenOptions::new()
+        .read(true)
+        .custom_flags(OFlags::NONBLOCK.bits() as i32)
+        .open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "not a regular file",
+        ));
+    }
+    let mut bytes = Vec::with_capacity(usize::try_from(metadata.len()).unwrap_or(0));
+    file.read_to_end(&mut bytes)?;
+    Ok(Input { bytes, metadata })
+}
+
+pub fn read_regular(path: &Path) -> io::Result<Vec<u8>> {
+    read_input(path).map(|input| input.bytes)
+}
+
+type FileId = (u64, u64);
+
+fn file_id(metadata: &Metadata) -> FileId {
+    (metadata.dev(), metadata.ino())
+}
+
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 struct Temp(PathBuf);
@@ -79,43 +132,70 @@ impl Temp {
     }
 }
 
-// Linux renameat2(RENAME_NOREPLACE) publishes a complete file and claims its
-// name in the same operation, including across concurrent processes.
+/// Move `from` to `to` without ever replacing an existing `to`.
+///
+/// Linux `renameat2(RENAME_NOREPLACE)` publishes a complete file and claims its
+/// name in one operation. NFS and many FUSE filesystems (sshfs, gvfs, rclone)
+/// reject the flag with `EINVAL`, so fall back to `link(2)`, which also fails
+/// atomically with `EEXIST`.
 fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
-    use std::ffi::{c_char, c_int, c_uint};
-    unsafe extern "C" {
-        fn renameat2(
-            oldfd: c_int,
-            old: *const c_char,
-            newfd: c_int,
-            new: *const c_char,
-            flags: c_uint,
-        ) -> c_int;
+    match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
+        Ok(()) => Ok(()),
+        Err(Errno::INVAL | Errno::NOSYS | Errno::OPNOTSUPP) => link_new(from, to),
+        Err(e) => Err(e.into()),
     }
-    let from = CString::new(from.as_os_str().as_bytes())?;
-    let to = CString::new(to.as_os_str().as_bytes())?;
-    // SAFETY: Both paths are live NUL-terminated C strings. AT_FDCWD is -100.
-    if unsafe { renameat2(-100, from.as_ptr(), -100, to.as_ptr(), 1) } == 0 {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error())
+}
+
+fn link_new(from: &Path, to: &Path) -> io::Result<()> {
+    match fs::hard_link(from, to) {
+        Ok(()) => {
+            let _ = fs::remove_file(from);
+            Ok(())
+        }
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(e),
+        // Filesystems without hard links: claim the name exclusively first.
+        Err(_) => placeholder_new(from, to),
     }
+}
+
+/// Last resort: atomically create an empty placeholder we own, then rename the
+/// complete temp file over it. An interruption can leave only an empty output
+/// file; inputs and other existing files are never touched.
+fn placeholder_new(from: &Path, to: &Path) -> io::Result<()> {
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(to)?;
+    fs::rename(from, to).inspect_err(|_| {
+        let _ = fs::remove_file(to);
+    })
+}
+
+enum Destination<'a> {
+    /// `<stem>_clean.<ext>`, `<stem>_clean_1.<ext>`, … never replacing a file.
+    New,
+    /// `<stem>.<ext>`, replacing an existing file only if `may_replace` allows it.
+    Replace(&'a dyn Fn(&Metadata) -> bool),
 }
 
 fn publish(
     dir: &Path,
     stem: &OsStr,
     ext: &OsStr,
-    overwrite: bool,
+    destination: Destination<'_>,
     bytes: &[u8],
+    mode: u32,
 ) -> Result<PathBuf> {
     let (temp, mut file) = Temp::create(dir)?;
     file.write_all(bytes)?;
+    // Mirror the source's permission bits rather than widening or narrowing them.
+    file.set_permissions(Permissions::from_mode(mode & 0o777))?;
     file.sync_all()?;
     drop(file);
     for index in 0u64.. {
         let mut name = OsString::from(stem);
-        if !overwrite {
+        if matches!(destination, Destination::New) {
             name.push("_clean");
             if index > 0 {
                 name.push(format!("_{index}"));
@@ -124,21 +204,73 @@ fn publish(
         name.push(".");
         name.push(ext);
         let target = dir.join(name);
-        if overwrite {
-            fs::rename(&temp.0, &target)?;
-        } else {
-            match rename_new(&temp.0, &target) {
+        match destination {
+            Destination::Replace(may_replace) => {
+                match fs::symlink_metadata(&target) {
+                    Ok(existing) if !may_replace(&existing) => {
+                        return Err(Error::Invalid(
+                            "refusing to replace a file other than the input being cleaned",
+                        ));
+                    }
+                    Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e.into()),
+                    _ => {}
+                }
+                fs::rename(&temp.0, &target)?;
+            }
+            Destination::New => match rename_new(&temp.0, &target) {
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
                 result => result?,
-            }
+            },
         }
         return Ok(target);
     }
     Err(Error::Invalid("output names exhausted"))
 }
 
-fn clean(path: &Path, options: &Options) -> Result<PathBuf> {
-    let input = fs::read(path)?;
+/// Publish a new, never-replacing output next to `source` (used by the GUI).
+pub(crate) fn publish_beside(
+    source: &Path,
+    ext: &OsStr,
+    bytes: &[u8],
+    mode: u32,
+) -> Result<PathBuf> {
+    let dir = source.parent().unwrap_or(Path::new("."));
+    let stem = source
+        .file_stem()
+        .ok_or(Error::Invalid("missing filename"))?;
+    publish(dir, stem, ext, Destination::New, bytes, mode)
+}
+
+/// Files a single batch must never replace: every input and every output it
+/// has written so far, identified by device and inode.
+#[derive(Default)]
+struct Guard(RefCell<HashSet<FileId>>);
+
+impl Guard {
+    fn for_inputs(paths: &[PathBuf]) -> Self {
+        Self(RefCell::new(
+            paths
+                .iter()
+                .filter_map(|p| fs::metadata(p).ok())
+                .map(|m| file_id(&m))
+                .collect(),
+        ))
+    }
+}
+
+fn clean_guarded(path: &Path, options: &Options, guard: &Guard) -> Result<PathBuf> {
+    // In-place replacement must hit the real file, not a symlink pointing at it;
+    // replacing the link would leave the metadata-laden original untouched.
+    let resolved;
+    let path = if options.overwrite && options.output_dir.is_none() {
+        resolved = fs::canonicalize(path)?;
+        resolved.as_path()
+    } else {
+        path
+    };
+    let input = read_input(path)?;
+    let (mode, own_id) = (input.mode(), input.id());
+    let input = input.bytes;
     let transforms = options.format.is_some() || options.max_dimension.is_some();
     let (output, extension, keep_extension) = if input.starts_with(b"%PDF-") {
         if transforms {
@@ -167,41 +299,77 @@ fn clean(path: &Path, options: &Options) -> Result<PathBuf> {
         .output_dir
         .as_deref()
         .unwrap_or_else(|| path.parent().unwrap_or(Path::new(".")));
-    publish(
+    // --overwrite replaces the input itself. Inside an explicit --output-dir it
+    // may also replace earlier results, but never another input or an output
+    // written earlier in this batch. Without --output-dir, a destination that
+    // is not the input (format change, extension fix-up) is a sibling the user
+    // never named, so it is never replaced.
+    let may_replace = |existing: &Metadata| {
+        let id = file_id(existing);
+        (existing.is_file() && id == own_id)
+            || (options.output_dir.is_some() && !guard.0.borrow().contains(&id))
+    };
+    let destination = if options.overwrite {
+        Destination::Replace(&may_replace)
+    } else {
+        Destination::New
+    };
+    let out = publish(
         dir,
         path.file_stem().ok_or(Error::Invalid("missing filename"))?,
         ext,
-        options.overwrite,
+        destination,
         &output,
-    )
+        mode,
+    )?;
+    if let Ok(m) = fs::symlink_metadata(&out) {
+        guard.0.borrow_mut().insert(file_id(&m));
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+fn clean(path: &Path, options: &Options) -> Result<PathBuf> {
+    clean_guarded(path, options, &Guard::for_inputs(&[path.to_path_buf()]))
 }
 
 pub fn batch<'a>(
     paths: &'a [PathBuf],
     options: &'a Options,
 ) -> impl Iterator<Item = (&'a Path, Result<PathBuf>)> {
+    let guard = Guard::for_inputs(paths);
     paths
         .iter()
-        .map(|path| (path.as_path(), clean(path, options)))
+        .map(move |path| (path.as_path(), clean_guarded(path, options, &guard)))
 }
 
 pub fn merge(paths: &[PathBuf], options: &Options) -> Result<PathBuf> {
     let first = paths.first().ok_or(Error::Invalid("no PDFs supplied"))?;
-    let bytes = pdf_clean::merge(paths.iter().map(fs::read))?;
+    // The merged file gets the most restrictive permissions among its inputs.
+    let mut mode = 0o777;
+    let bytes = pdf_clean::merge(paths.iter().map(|p| {
+        read_input(p).map(|input| {
+            mode &= input.mode();
+            input.bytes
+        })
+    }))?;
     let dir = options
         .output_dir
         .as_deref()
         .unwrap_or_else(|| first.parent().unwrap_or(Path::new(".")));
+    let replace_any = |_: &Metadata| true;
+    let (stem, destination) = if options.overwrite {
+        ("merged_clean", Destination::Replace(&replace_any))
+    } else {
+        ("merged", Destination::New)
+    };
     publish(
         dir,
-        OsStr::new(if options.overwrite {
-            "merged_clean"
-        } else {
-            "merged"
-        }),
+        OsStr::new(stem),
         OsStr::new("pdf"),
-        options.overwrite,
+        destination,
         &bytes,
+        mode,
     )
 }
 

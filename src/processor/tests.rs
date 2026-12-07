@@ -260,3 +260,190 @@ fn corrupt_and_empty_files_fail_without_replacing_inputs_or_stopping_batch() {
     }
     assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 5);
 }
+
+fn solid(format: ImageFormat, value: u8) -> Vec<u8> {
+    let mut out = Cursor::new(Vec::new());
+    DynamicImage::ImageRgb8(image::RgbImage::from_pixel(8, 8, image::Rgb([value; 3])))
+        .write_to(&mut out, format)
+        .unwrap();
+    out.into_inner()
+}
+
+fn mode(path: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    fs::metadata(path).unwrap().permissions().mode() & 0o777
+}
+
+// H1: --overwrite with a format change must not replace a different original.
+#[test]
+fn overwrite_never_replaces_another_input_or_unnamed_sibling() {
+    let dir = Scratch::new();
+    let png = dir.0.join("a.png");
+    let jpg = dir.0.join("a.jpg");
+    let jpg_original = solid(ImageFormat::Jpeg, 200);
+    fs::write(&png, solid(ImageFormat::Png, 10)).unwrap();
+    fs::write(&jpg, &jpg_original).unwrap();
+    let options = Options {
+        overwrite: true,
+        format: Some(ImageFormat::Jpeg),
+        ..Options::default()
+    };
+    let paths = [png.clone(), jpg.clone()];
+    let results: Vec<_> = batch(&paths, &options).map(|(_, r)| r).collect();
+    assert!(results[0].is_err(), "a.png must not replace input a.jpg");
+    // a.jpg itself was re-encoded in place (it is its own input), never swapped for a.png.
+    let jpg_after = image::load_from_memory(&fs::read(&jpg).unwrap()).unwrap();
+    assert!(jpg_after.to_rgb8().pixels().all(|p| p.0[0] > 150));
+
+    // Same rule for a sibling that is not part of the batch at all.
+    let sibling = dir.0.join("b.jpg");
+    let other = dir.0.join("b.png");
+    fs::write(&sibling, b"user's unrelated file").unwrap();
+    fs::write(&other, solid(ImageFormat::Png, 10)).unwrap();
+    assert!(clean(&other, &options).is_err());
+    assert_eq!(fs::read(&sibling).unwrap(), b"user's unrelated file");
+}
+
+// H1: with --output-dir, two same-named inputs must not clobber each other's output.
+#[test]
+fn overwrite_into_output_dir_keeps_earlier_batch_outputs() {
+    let dir = Scratch::new();
+    let (a, b, out) = (dir.0.join("a"), dir.0.join("b"), dir.0.join("out"));
+    for d in [&a, &b, &out] {
+        fs::create_dir(d).unwrap();
+    }
+    fs::write(out.join("photo.jpg"), b"stale result from an earlier run").unwrap();
+    let first = solid(ImageFormat::Jpeg, 10);
+    fs::write(a.join("photo.jpg"), &first).unwrap();
+    fs::write(b.join("photo.jpg"), solid(ImageFormat::Jpeg, 240)).unwrap();
+    let options = Options {
+        overwrite: true,
+        output_dir: Some(out.clone()),
+        ..Options::default()
+    };
+    let paths = [a.join("photo.jpg"), b.join("photo.jpg")];
+    let results: Vec<_> = batch(&paths, &options).map(|(_, r)| r).collect();
+    // Replacing a stale file in the explicit output directory is allowed…
+    assert_eq!(results[0].as_ref().unwrap(), &out.join("photo.jpg"));
+    // …but the second input must not replace the first input's fresh output.
+    assert!(results[1].is_err());
+    assert_eq!(
+        fs::read(out.join("photo.jpg")).unwrap(),
+        image_clean::strip(first, ImageFormat::Jpeg).unwrap()
+    );
+}
+
+// H2: the fallbacks used when RENAME_NOREPLACE is unsupported (NFS, FUSE)
+// must claim names atomically and never replace an existing file.
+#[test]
+fn no_replace_fallbacks_refuse_existing_targets() {
+    let dir = Scratch::new();
+    for strategy in [
+        link_new as fn(&Path, &Path) -> io::Result<()>,
+        placeholder_new,
+    ] {
+        let from = dir.0.join("temp");
+        let taken = dir.0.join("taken.jpg");
+        let free = dir.0.join("free.jpg");
+        fs::write(&from, b"new").unwrap();
+        fs::write(&taken, b"keep").unwrap();
+        let err = strategy(&from, &taken).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&taken).unwrap(), b"keep");
+        assert_eq!(fs::read(&from).unwrap(), b"new");
+        strategy(&from, &free).unwrap();
+        assert_eq!(fs::read(&free).unwrap(), b"new");
+        assert!(!from.exists());
+        fs::remove_file(&taken).unwrap();
+        fs::remove_file(&free).unwrap();
+    }
+}
+
+// H3: outputs mirror the source's permissions; --overwrite keeps the original's mode.
+#[test]
+fn outputs_and_in_place_overwrites_keep_source_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Scratch::new();
+    for (name, bits) in [("public.jpg", 0o644), ("private.jpg", 0o600)] {
+        let path = dir.0.join(name);
+        fs::write(&path, image_bytes(ImageFormat::Jpeg)).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(bits)).unwrap();
+        let copy = clean(&path, &Options::default()).unwrap();
+        assert_eq!(mode(&copy), bits);
+        let options = Options {
+            overwrite: true,
+            ..Options::default()
+        };
+        assert_eq!(clean(&path, &options).unwrap(), path);
+        assert_eq!(mode(&path), bits);
+    }
+}
+
+// H4: --overwrite through a symlink must clean the real file and keep the link.
+#[test]
+fn overwrite_through_symlink_cleans_target_and_keeps_link() {
+    let dir = Scratch::new();
+    let real = dir.0.join("real.jpg");
+    let link = dir.0.join("link.jpg");
+    let mut dirty = image_bytes(ImageFormat::Jpeg);
+    dirty.extend_from_slice(b"private trailer");
+    fs::write(&real, &dirty).unwrap();
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let options = Options {
+        overwrite: true,
+        ..Options::default()
+    };
+    let out = batch(std::slice::from_ref(&link), &options)
+        .next()
+        .unwrap()
+        .1
+        .unwrap();
+    assert_eq!(out, fs::canonicalize(&real).unwrap());
+    assert!(
+        fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(fs::read(&real).unwrap(), image_bytes(ImageFormat::Jpeg));
+}
+
+// H5: FIFOs and devices fail promptly instead of hanging or reading forever.
+#[test]
+fn fifo_and_device_inputs_fail_without_blocking() {
+    use rustix::fs::{CWD, FileType, Mode, mknodat};
+    use std::{sync::mpsc, time::Duration};
+    let dir = Scratch::new();
+    let fifo = dir.0.join("pipe.jpg");
+    mknodat(CWD, &fifo, FileType::Fifo, Mode::from_raw_mode(0o600), 0).unwrap();
+    let device = dir.0.join("zero.jpg");
+    std::os::unix::fs::symlink("/dev/zero", &device).unwrap();
+    let paths = vec![fifo, device];
+    let (tx, rx) = mpsc::channel();
+    let worker = paths.clone();
+    thread::spawn(move || {
+        let failures = batch(&worker, &Options::default())
+            .filter(|(_, r)| r.is_err())
+            .count();
+        let _ = tx.send(failures);
+    });
+    assert_eq!(rx.recv_timeout(Duration::from_secs(20)), Ok(2));
+    assert!(read_regular(&paths[0]).is_err());
+}
+
+// Hostile but valid filenames: quotes, spaces, leading dash, non-UTF-8 bytes.
+#[test]
+fn hostile_filenames_are_cleaned_beside_the_original() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = Scratch::new();
+    for raw in [&b"-it's a \"photo\".jpg"[..], b"caf\xe9 \xff.jpeg"] {
+        let path = dir.0.join(OsStr::from_bytes(raw));
+        fs::write(&path, image_bytes(ImageFormat::Jpeg)).unwrap();
+        let out = clean(&path, &Options::default()).unwrap();
+        let mut expected = path.file_stem().unwrap().to_os_string();
+        expected.push("_clean.");
+        expected.push(path.extension().unwrap());
+        assert_eq!(out, dir.0.join(expected));
+        assert_eq!(fs::read(&path).unwrap(), image_bytes(ImageFormat::Jpeg));
+    }
+}
