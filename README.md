@@ -46,9 +46,9 @@ You need Rust 1.92 or newer and the GTK4 and libadwaita development packages.
 # Arch / CachyOS
 sudo pacman -S gtk4 libadwaita pkgconf
 # Fedora
-sudo dnf install gtk4-devel libadwaita-devel
+sudo dnf install gtk4-devel libadwaita-devel dbus-devel
 # Debian / Ubuntu
-sudo apt install libgtk-4-dev libadwaita-1-dev pkgconf
+sudo apt install libgtk-4-dev libadwaita-1-dev libdbus-1-dev pkgconf
 
 git clone https://github.com/tonydeagle/Privacy-Dropzone.git
 cd Privacy-Dropzone
