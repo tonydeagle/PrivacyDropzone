@@ -162,6 +162,14 @@ impl QueueModel {
         self.items.clear();
     }
 
+    /// Drops every queued item whose id is in `ids`, leaving all others
+    /// (including failed items and unrelated files) in their original order.
+    fn remove_ids(&mut self, ids: &[u64]) -> usize {
+        let before = self.items.len();
+        self.items.retain(|item| !ids.contains(&item.id));
+        before - self.items.len()
+    }
+
     fn pdf_indices(&self) -> Vec<usize> {
         self.items
             .iter()
@@ -283,9 +291,21 @@ enum ConvertFormat {
     Webp,
 }
 
+const OPEN_FOLDER_ACTION_NAME: &str = "open-output-folder";
+const OPEN_FOLDER_ACTION: &str = "win.open-output-folder";
+
 enum JobEvent {
     ItemResult { id: u64, outcome: ProcessOutcome },
     Finished { toast: String },
+}
+
+/// Directory to offer in the "Open Folder" toast action: the parent of the
+/// first written output (outputs are written beside their originals).
+fn output_dir_of(outputs: &[PathBuf]) -> Option<PathBuf> {
+    outputs
+        .iter()
+        .find_map(|out| out.parent().map(Path::to_path_buf))
+        .filter(|dir| !dir.as_os_str().is_empty())
 }
 
 struct WindowInner {
@@ -339,10 +359,11 @@ impl DropzoneWindow {
             .build();
 
         let clear_btn = gtk4::Button::builder()
-            .icon_name("edit-clear-all-symbolic")
-            .tooltip_text("Clear queue")
+            .label("Clear")
+            .tooltip_text("Remove all files from the queue")
             .sensitive(false)
             .build();
+        clear_btn.add_css_class("flat");
 
         let settings_btn = gtk4::Button::builder()
             .icon_name("emblem-system-symbolic")
@@ -611,6 +632,7 @@ impl DropzoneWindow {
         };
 
         this.wire_drop_target();
+        this.wire_open_folder_action();
         this.wire_controls(&settings_btn, &empty_choose_btn);
         this
     }
@@ -625,6 +647,42 @@ impl DropzoneWindow {
 
     fn show_toast(&self, message: &str) {
         self.inner.toast_overlay.add_toast(adw::Toast::new(message));
+    }
+
+    /// Success toast with an "Open Folder" action for the output directory.
+    fn show_result_toast(&self, message: &str, output_dir: Option<PathBuf>) {
+        let Some(dir) = output_dir else {
+            self.show_toast(message);
+            return;
+        };
+        // A file:// URI is always valid UTF-8, even for non-UTF-8 paths.
+        let uri = gio::File::for_path(&dir).uri();
+        let toast = adw::Toast::builder()
+            .title(message)
+            .button_label("Open Folder")
+            .action_name(OPEN_FOLDER_ACTION)
+            .action_target(&uri.to_variant())
+            .timeout(6)
+            .build();
+        self.inner.toast_overlay.add_toast(toast);
+    }
+
+    fn wire_open_folder_action(&self) {
+        let action = gio::SimpleAction::new(
+            OPEN_FOLDER_ACTION_NAME,
+            Some(glib::VariantTy::STRING),
+        );
+        let this = self.clone();
+        action.connect_activate(move |_, param| {
+            let Some(uri) = param.and_then(|v| v.get::<String>()) else {
+                return;
+            };
+            let ctx = WidgetExt::display(&this.inner.window).app_launch_context();
+            if let Err(err) = gio::AppInfo::launch_default_for_uri(&uri, Some(&ctx)) {
+                this.show_toast(&format!("Could not open folder: {err}"));
+            }
+        });
+        self.inner.window.add_action(&action);
     }
 
     fn wire_drop_target(&self) {
@@ -1141,6 +1199,8 @@ impl DropzoneWindow {
             }
             let toast = if failed == 0 {
                 format!("Cleaned {cleaned} {}", plural(cleaned, "file", "files"))
+            } else if cleaned == 0 {
+                format!("Failed to clean {failed} {}", plural(failed, "file", "files"))
             } else {
                 format!("Cleaned {cleaned}, {failed} failed")
             };
@@ -1245,6 +1305,11 @@ impl DropzoneWindow {
                     "Converted {converted} {} to {fmt_label}",
                     plural(converted, "image", "images")
                 )
+            } else if converted == 0 {
+                format!(
+                    "Failed to convert {failed} {}",
+                    plural(failed, "image", "images")
+                )
             } else {
                 format!("Converted {converted} to {fmt_label}, {failed} failed")
             };
@@ -1258,15 +1323,15 @@ impl DropzoneWindow {
         if *self.inner.busy.borrow() {
             return;
         }
-        let pdf_paths: Vec<PathBuf> = self
+        let (pdf_ids, pdf_paths): (Vec<u64>, Vec<PathBuf>) = self
             .inner
             .queue
             .borrow()
             .items
             .iter()
             .filter(|item| item.kind.is_pdf())
-            .map(|item| item.path.clone())
-            .collect();
+            .map(|item| (item.id, item.path.clone()))
+            .unzip();
         if pdf_paths.len() < 2 {
             self.show_toast("Queue at least 2 PDFs to merge");
             return;
@@ -1275,19 +1340,36 @@ impl DropzoneWindow {
         let count = pdf_paths.len();
         self.set_busy(true, Some(&format!("Merging {count} PDFs…")));
 
-        let (tx, rx) = async_channel::bounded::<JobEvent>(1);
+        let (tx, rx) = async_channel::unbounded::<JobEvent>();
         thread::spawn(move || {
             let options = Options::default();
-            let toast = match processor::merge(&pdf_paths, &options) {
+            // Every source PDF shares the merge's fate: all are marked Saved
+            // (and leave the queue) on success, or all keep a Failed pill.
+            let (toast, outcome) = match processor::merge(&pdf_paths, &options) {
                 Ok(out) => {
                     let name = out
                         .file_name()
                         .map(|n| n.to_string_lossy().into_owned())
                         .unwrap_or_else(|| out.display().to_string());
-                    format!("Merged {count} PDFs → {name}")
+                    (
+                        format!("Merged {count} PDFs → {name}"),
+                        ProcessOutcome::Saved(out),
+                    )
                 }
-                Err(e) => format!("Merge failed: {e}"),
+                Err(e) => (
+                    format!("Merge failed: {e}"),
+                    ProcessOutcome::Failed(format!("Merge failed: {e}")),
+                ),
             };
+            for id in pdf_ids {
+                let event = JobEvent::ItemResult {
+                    id,
+                    outcome: outcome.clone(),
+                };
+                if tx.send_blocking(event).is_err() {
+                    return;
+                }
+            }
             let _ = tx.send_blocking(JobEvent::Finished { toast });
         });
 
@@ -1298,27 +1380,53 @@ impl DropzoneWindow {
         let this = self.clone();
         let win_weak = self.inner.window.downgrade();
         glib::MainContext::default().spawn_local(async move {
+            let mut succeeded: Vec<u64> = Vec::new();
+            let mut outputs: Vec<PathBuf> = Vec::new();
             while let Ok(event) = rx.recv().await {
                 if win_weak.upgrade().is_none() {
-                    break;
+                    return;
                 }
                 match event {
                     JobEvent::ItemResult { id, outcome } => {
+                        if let ProcessOutcome::Saved(out) = &outcome {
+                            succeeded.push(id);
+                            if !outputs.contains(out) {
+                                outputs.push(out.clone());
+                            }
+                        }
                         if this.inner.queue.borrow_mut().set_outcome(id, outcome) {
                             this.rebuild_list();
                         }
                     }
                     JobEvent::Finished { toast } => {
-                        this.set_busy(false, None);
-                        this.show_toast(&toast);
+                        this.finish_job(&succeeded, Some(&toast), &outputs);
                         return;
                     }
                 }
             }
+            // Worker vanished without a summary (e.g. panicked): still settle
+            // whatever completed so the queue never stays stuck.
             if win_weak.upgrade().is_some() {
-                this.set_busy(false, None);
+                this.finish_job(&succeeded, None, &outputs);
             }
         });
+    }
+
+    /// Settles a finished job: completed files leave the queue (failed ones
+    /// stay with their error pill), the UI leaves the busy state — falling
+    /// back to the empty dropzone if nothing remains — and a summary toast
+    /// is shown, with an "Open Folder" action when anything was written.
+    fn finish_job(&self, succeeded: &[u64], toast: Option<&str>, outputs: &[PathBuf]) {
+        self.inner.queue.borrow_mut().remove_ids(succeeded);
+        self.set_busy(false, None);
+        if let Some(message) = toast {
+            let dir = if succeeded.is_empty() {
+                None
+            } else {
+                output_dir_of(outputs)
+            };
+            self.show_result_toast(message, dir);
+        }
     }
 }
 
@@ -1402,7 +1510,8 @@ fn populate_metadata_pills(
                 container.append(&make_pill("Saved", "pill-success", Some(&tip)));
             }
             ProcessOutcome::Failed(err) => {
-                container.append(&make_pill("Failed", "pill-danger", Some(err)));
+                let tip = format!("Failed: {err}");
+                container.append(&make_pill("Failed", "pill-danger", Some(&tip)));
             }
         }
     }
@@ -1517,6 +1626,49 @@ mod tests {
             .map(|i| i.id)
             .collect();
         assert_eq!(pdf_order, vec![id_b, id_a, id_c]);
+    }
+
+    #[test]
+    fn queue_remove_ids_drops_only_completed_items() {
+        let dir = tempfile::tempdir().unwrap();
+        let ok_img = dir.path().join("ok.jpg");
+        let bad_img = dir.path().join("bad.png");
+        let p1 = dir.path().join("a.pdf");
+        let p2 = dir.path().join("b.pdf");
+        for p in [&ok_img, &bad_img, &p1, &p2] {
+            fs::write(p, b"x").unwrap();
+        }
+        let mut queue = QueueModel::default();
+        let ids: Vec<u64> = queue
+            .add_paths(vec![ok_img, bad_img, p1, p2])
+            .added
+            .iter()
+            .map(|(id, _, _)| *id)
+            .collect();
+        queue.set_outcome(ids[1], ProcessOutcome::Failed("boom".into()));
+
+        // Merge success removes only the merged PDFs; images stay put.
+        assert_eq!(queue.remove_ids(&[ids[2], ids[3]]), 2);
+        assert_eq!(queue.pdf_count(), 0);
+        assert_eq!(queue.image_count(), 2);
+
+        // Batch success removes the cleaned file; the failure remains.
+        assert_eq!(queue.remove_ids(&[ids[0]]), 1);
+        assert_eq!(queue.items.len(), 1);
+        assert_eq!(queue.items[0].id, ids[1]);
+        assert!(matches!(queue.items[0].outcome, Some(ProcessOutcome::Failed(_))));
+
+        assert_eq!(queue.remove_ids(&[ids[1]]), 1);
+        assert!(queue.items.is_empty());
+        assert_eq!(queue.remove_ids(&[ids[1]]), 0);
+    }
+
+    #[test]
+    fn output_dir_uses_parent_of_first_output() {
+        let outs = vec![PathBuf::from("/a/b/x_clean.jpg"), PathBuf::from("/c/y.jpg")];
+        assert_eq!(output_dir_of(&outs), Some(PathBuf::from("/a/b")));
+        assert_eq!(output_dir_of(&[PathBuf::from("rel.jpg")]), None);
+        assert_eq!(output_dir_of(&[]), None);
     }
 
     #[test]
