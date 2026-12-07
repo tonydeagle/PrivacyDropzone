@@ -1,5 +1,6 @@
 pub mod integrations;
 mod processor;
+mod ui;
 
 use std::{fs, path::PathBuf, process::ExitCode};
 
@@ -7,9 +8,6 @@ use clap::{ArgGroup, Parser, ValueEnum};
 use image::ImageFormat;
 use notify_rust::Notification;
 use processor::Options;
-
-// Phase 2 will use these native dependencies for the window and worker channel.
-use {async_channel as _, gtk4 as _, libadwaita as _};
 
 #[derive(Clone, Copy, ValueEnum)]
 enum Format {
@@ -43,13 +41,6 @@ struct Cli {
     max_dimension: Option<u32>,
     #[arg(value_name = "FILE")]
     files: Vec<PathBuf>,
-}
-
-fn launch_gui_stub() -> ExitCode {
-    eprintln!(
-        "The Dropzone window is planned for Phase 2. Use --quick-clean -- FILE... to clean files."
-    );
-    ExitCode::FAILURE
 }
 
 fn main() -> ExitCode {
@@ -112,7 +103,7 @@ fn main() -> ExitCode {
             }
         }
     } else {
-        return launch_gui_stub();
+        return ui::run(cli.files);
     }
     if failed == 0 {
         ExitCode::SUCCESS
@@ -130,5 +121,19 @@ mod tests {
         assert!(cli.quick_clean);
         assert_eq!(cli.files, [PathBuf::from("-photo.jpg")]);
         assert!(Cli::try_parse_from(["pdz", "--quick-clean"]).is_err());
+    }
+
+    #[test]
+    fn gui_launch_accepts_empty_or_dash_delimited_files() {
+        let empty = Cli::try_parse_from(["pdz"]).unwrap();
+        assert!(!empty.quick_clean && !empty.merge && !empty.inspect);
+        assert!(empty.files.is_empty());
+
+        let with_files = Cli::try_parse_from(["pdz", "--", "-photo.jpg", "doc.pdf"]).unwrap();
+        assert!(!with_files.quick_clean && !with_files.merge && !with_files.inspect);
+        assert_eq!(
+            with_files.files,
+            [PathBuf::from("-photo.jpg"), PathBuf::from("doc.pdf")]
+        );
     }
 }
