@@ -1,0 +1,17 @@
+[package]
+name = "privacy-dropzone"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.92"
+
+[dependencies]
+gtk4 = "=0.11.5"
+libadwaita = "=0.9.2"
+clap = { version = "4", features = ["derive"] }
+img-parts = "0.4"
+kamadak-exif = "0.6"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+lopdf = { version = "0.48", default-features = false }
+notify-rust = { version = "4", default-features = false, features = ["d"] }
+async-channel = "2"
+thiserror = "2"
