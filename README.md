@@ -96,6 +96,10 @@ privacy-dropzone -- photo.jpg scan.pdf
 | `--output-dir DIR` | Save output files in this existing folder. |
 | `--overwrite` | Replace the output file instead of making a numbered copy. When cleaning without converting, this replaces the original atomically. Off by default. |
 
+## How this app was made
+
+Privacy Dropzone was built largely with AI coding agents, including Anthropic's Claude, working under my direction. That covers most of the code, tests, packaging, icon and documentation. I designed the app, set its rules (offline only, never touch the originals), tested it, and maintain it. Every change is reviewed, tested and released by me. The commit history shows which commits were co-authored by an AI agent.
+
 ## License
 
 Licensed under either of
