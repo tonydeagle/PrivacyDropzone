@@ -171,12 +171,12 @@
       <div class="card">
         <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><path d="M4 4l16 16"/></svg></div>
         <h3>Lossless image stripping</h3>
-        <p>Removes EXIF, XMP and IPTC from JPEG, PNG and WebP at the byte level, so the pixels are not re-encoded.</p>
+        <p>Keeps only what JPEG, PNG and WebP need to display the image, and removes everything else: EXIF, XMP, IPTC, C2PA content credentials, comments and thumbnails. The pixels are not re-encoded.</p>
       </div>
       <div class="card">
         <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg></div>
         <h3>PDF scrubbing</h3>
-        <p>Removes the document info dictionary and XMP metadata, then saves with object-stream compression.</p>
+        <p>Removes the document info dictionary, XMP metadata, document ID and editor private data, then saves with object-stream compression.</p>
       </div>
       <div class="card">
         <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg></div>
@@ -320,7 +320,7 @@
 
 <footer>
   <div class="wrap">
-    <span>Privacy Dropzone v1.0.2. Native Rust, GTK4 and libadwaita. MIT OR Apache-2.0.</span>
+    <span>Privacy Dropzone v1.0.3. Native Rust, GTK4 and libadwaita. MIT OR Apache-2.0.</span>
     <a href="https://github.com/tonydeagle/PrivacyDropzone">github.com/tonydeagle/PrivacyDropzone</a>
   </div>
 </footer>

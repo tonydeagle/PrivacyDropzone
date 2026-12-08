@@ -18,8 +18,8 @@ Privacy Dropzone is a small native Linux app that removes GPS coordinates, camer
 
 ## Features
 
-- **Lossless image stripping.** Removes EXIF, XMP and IPTC from JPEG, PNG and WebP at the byte level, so pixels are not re-encoded.
-- **PDF scrubbing.** Removes the document info dictionary and XMP metadata, then saves with object-stream compression.
+- **Lossless image stripping.** Keeps only what JPEG, PNG and WebP need to display the image (pixels, colour profile, transparency, animation) and removes everything else: EXIF, XMP, IPTC, C2PA content credentials, comments, thumbnails and vendor data. Pixels are not re-encoded.
+- **PDF scrubbing.** Removes the document info dictionary, XMP metadata, document ID and editor private data, then saves with object-stream compression.
 - **Shows what it finds.** Each queued file is labelled with what it contains: GPS location, EXIF tag count, camera make and model, PDF metadata.
 - **Convert and compress.** Convert images to JPG or WebP with a quality slider, and optionally shrink them to a maximum size.
 - **Merge PDFs** into one `merged_clean.pdf`, in the order you choose.

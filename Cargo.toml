@@ -1,6 +1,6 @@
 [package]
 name = "privacy-dropzone"
-version = "1.0.2"
+version = "1.0.3"
 edition = "2024"
 rust-version = "1.92"
 description = "Offline GTK4 app for stripping metadata from photos and PDFs"

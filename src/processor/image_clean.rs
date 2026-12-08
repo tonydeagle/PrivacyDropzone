@@ -2,7 +2,13 @@ use std::io::Cursor;
 
 use exif::{Context, In, Reader, Tag};
 use image::{DynamicImage, ImageFormat, imageops::FilterType};
-use img_parts::{Bytes, jpeg::Jpeg, png::Png, riff::RiffContent, webp::WebP};
+use img_parts::{
+    Bytes,
+    jpeg::{Jpeg, JpegSegment},
+    png::Png,
+    riff::RiffContent,
+    webp::WebP,
+};
 
 use super::{Error, MetadataSummary, Result};
 
@@ -25,8 +31,61 @@ pub fn inspect(input: &[u8]) -> Result<MetadataSummary> {
     })
 }
 
-fn private_marker(marker: u8) -> bool {
-    matches!(marker, 0xe1 | 0xed | 0xfe) // APP1 (Exif/XMP), APP13 (IPTC), comment
+/// Application segments (APP0-APP15) and comments carry metadata such as
+/// Exif, XMP, IPTC, C2PA/JUMBF and vendor data. Everything else is image data.
+fn metadata_marker(marker: u8) -> bool {
+    matches!(marker, 0xe0..=0xef | 0xfe)
+}
+
+/// Allowlist of header metadata segments needed to display the image
+/// correctly: the JFIF header, ICC colour profiles and the Adobe colour
+/// transform. Any other application segment or comment is dropped.
+fn keep_jpeg_segment(marker: u8, contents: &[u8]) -> bool {
+    match marker {
+        0xe0 => contents.starts_with(b"JFIF\0"),
+        0xe2 => contents.starts_with(b"ICC_PROFILE\0"),
+        0xee => contents.starts_with(b"Adobe"),
+        _ => !metadata_marker(marker),
+    }
+}
+
+/// JFIF header without its optional embedded thumbnail, which may show the
+/// picture as it was before cropping or editing.
+const JFIF_HEADER_LEN: usize = 14;
+
+/// PNG chunks needed to decode and display the image. Text, Exif, time,
+/// C2PA (`caBX`) and private ancillary chunks are dropped. Critical chunks
+/// (uppercase first letter) are always kept because decoders require them.
+fn keep_png_chunk(kind: &[u8; 4]) -> bool {
+    kind[0].is_ascii_uppercase()
+        || matches!(
+            kind,
+            b"tRNS"
+                | b"cHRM"
+                | b"gAMA"
+                | b"iCCP"
+                | b"sBIT"
+                | b"sRGB"
+                | b"cICP"
+                | b"mDCV"
+                | b"mDCv"
+                | b"cLLI"
+                | b"cLLi"
+                | b"bKGD"
+                | b"pHYs"
+                | b"acTL"
+                | b"fcTL"
+                | b"fdAT"
+        )
+}
+
+/// WebP chunks needed to decode and display the image. EXIF, XMP, C2PA and
+/// any other chunk is dropped.
+fn keep_webp_chunk(id: &[u8; 4]) -> bool {
+    matches!(
+        id,
+        b"VP8 " | b"VP8L" | b"VP8X" | b"ALPH" | b"ANIM" | b"ANMF" | b"ICCP"
+    )
 }
 
 // img-parts preserves everything from the first scan through EOF as one blob.
@@ -57,7 +116,9 @@ fn clean_scans(bytes: &[u8], mut pos: usize, output: &mut Vec<u8>) -> Result<()>
                     break;
                 }
                 pos += len;
-                if private_marker(marker) {
+                // Colour and JFIF headers belong before the first scan, so
+                // between scans every metadata segment goes.
+                if metadata_marker(marker) {
                     output.extend_from_slice(&bytes[start..marker_start]);
                     start = pos;
                 }
@@ -82,7 +143,15 @@ pub fn strip(input: Vec<u8>, format: ImageFormat) -> Result<Vec<u8>> {
             {
                 return Err(Error::Invalid("multi-picture JPEG is unsupported"));
             }
-            jpeg.segments_mut().retain(|s| !private_marker(s.marker()));
+            jpeg.segments_mut()
+                .retain(|s| keep_jpeg_segment(s.marker(), s.contents()));
+            for segment in jpeg.segments_mut() {
+                if segment.marker() == 0xe0 && segment.contents().len() > JFIF_HEADER_LEN {
+                    let mut header = segment.contents()[..JFIF_HEADER_LEN].to_vec();
+                    header[12..].fill(0); // thumbnail width and height
+                    *segment = JpegSegment::new_with_contents(0xe0, header.into());
+                }
+            }
             let scan = 2 + jpeg.segments().iter().map(|s| s.len()).sum::<usize>();
             let encoded = jpeg.encoder().bytes();
             let mut output = encoded[..scan].to_vec();
@@ -97,12 +166,7 @@ pub fn strip(input: Vec<u8>, format: ImageFormat) -> Result<Vec<u8>> {
             {
                 return Err(Error::Invalid("incomplete PNG"));
             }
-            png.chunks_mut().retain(|c| {
-                !matches!(
-                    &c.kind(),
-                    b"eXIf" | b"iTXt" | b"tEXt" | b"zTXt" | b"tIME" | b"iPTC"
-                )
-            });
+            png.chunks_mut().retain(|c| keep_png_chunk(&c.kind()));
             Ok(png.encoder().bytes().to_vec())
         }
         ImageFormat::WebP => {
@@ -114,8 +178,7 @@ pub fn strip(input: Vec<u8>, format: ImageFormat) -> Result<Vec<u8>> {
             {
                 return Err(Error::Invalid("incomplete WebP"));
             }
-            webp.chunks_mut()
-                .retain(|c| !matches!(&c.id(), b"EXIF" | b"XMP " | b"IPTC"));
+            webp.chunks_mut().retain(|c| keep_webp_chunk(&c.id()));
             for chunk in webp.chunks_mut().iter_mut().filter(|c| c.id() == *b"VP8X") {
                 let RiffContent::Data(data) = chunk.content_mut() else {
                     return Err(Error::Invalid("invalid VP8X header"));

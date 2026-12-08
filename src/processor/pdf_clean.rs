@@ -33,6 +33,10 @@ fn load(input: &[u8]) -> Result<Document> {
             _ => return,
         };
         dict.remove(b"Metadata");
+        // Application private data (Illustrator can store the whole original
+        // document here) and the modification dates that accompany it.
+        dict.remove(b"PieceInfo");
+        dict.remove(b"LastModified");
     });
     doc.prune_objects();
     Ok(doc)

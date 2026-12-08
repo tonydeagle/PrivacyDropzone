@@ -19,7 +19,7 @@
       Everything happens on your computer, and the app has no networking code.
     </p>
     <ul>
-      <li>Lossless EXIF, XMP and IPTC removal for JPEG, PNG and WebP, without re-encoding pixels</li>
+      <li>Lossless removal of EXIF, XMP, IPTC, C2PA and all other non-image data from JPEG, PNG and WebP, without re-encoding pixels</li>
       <li>PDF document info and XMP metadata scrubbing</li>
       <li>Shows GPS, camera and date details found in each file before cleaning</li>
       <li>Optional conversion to JPG or WebP and resizing to a maximum size</li>
@@ -74,6 +74,16 @@
   </supports>
 
   <releases>
+    <release version="1.0.3" date="2026-12-08">
+      <description>
+        <p>More thorough cleaning.</p>
+        <ul>
+          <li>Images keep only the data needed to display them, removing C2PA content credentials and vendor or editor data that earlier versions kept</li>
+          <li>Embedded JFIF thumbnails are removed from JPEG files</li>
+          <li>PDFs also lose application private data (PieceInfo) and modification dates</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.0.2" date="2026-12-07">
       <description>
         <p>Flatpak support.</p>

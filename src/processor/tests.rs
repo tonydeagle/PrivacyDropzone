@@ -139,10 +139,11 @@ fn pdf(label: &str) -> Vec<u8> {
         b"<private/>".to_vec(),
     ));
     let pages = doc.new_object_id();
-    let page = doc.add_object(dictionary!{"Type"=>"Page","Parent"=>pages,"Metadata"=>meta,"Label"=>Object::string_literal(label)});
+    let piece = dictionary! {"Illustrator" => dictionary! {"LastModified" => Object::string_literal("D:20000101"), "Private" => Object::string_literal("original artwork")}};
+    let page = doc.add_object(dictionary!{"Type"=>"Page","Parent"=>pages,"Metadata"=>meta,"Label"=>Object::string_literal(label),"PieceInfo"=>piece.clone(),"LastModified"=>Object::string_literal("D:20000101")});
     doc.objects.insert(pages,dictionary!{"Type"=>"Pages","Count"=>1,"Kids"=>vec![page.into()],"MediaBox"=>vec![0.into(),0.into(),100.into(),100.into()]}.into());
     let root = doc
-        .add_object(dictionary! {"Type"=>"Catalog","Pages"=>pages,"Metadata"=>meta,"Alias"=>meta});
+        .add_object(dictionary! {"Type"=>"Catalog","Pages"=>pages,"Metadata"=>meta,"Alias"=>meta,"PieceInfo"=>piece,"LastModified"=>Object::string_literal("D:20000101")});
     doc.trailer.set("Root", root);
     let mut bytes = Vec::new();
     doc.save_to(&mut bytes).unwrap();
@@ -168,6 +169,8 @@ fn pdf_scrub_and_merge_remove_info_and_xmp_and_keep_page_order() {
             assert_ne!(obj.type_name().ok(), Some(b"Metadata".as_slice()));
             if let Ok(dict) = obj.as_dict() {
                 assert!(!dict.has(b"Author"));
+                assert!(!dict.has(b"PieceInfo"));
+                assert!(!dict.has(b"LastModified"));
             }
         }
         let pages = doc.get_pages();
@@ -467,4 +470,92 @@ fn detects_document_portal_folders() {
     ] {
         assert!(!in_document_portal(Path::new(dir)), "{dir}");
     }
+}
+
+/// Insert `(marker, contents)` segments right after the JFIF header.
+fn jpeg_with_segments(original: &[u8], segments: &[(u8, &[u8])]) -> Vec<u8> {
+    let mut jpeg = Jpeg::from_bytes(original.to_vec().into()).unwrap();
+    for (i, (marker, contents)) in segments.iter().enumerate() {
+        jpeg.segments_mut().insert(
+            1 + i,
+            JpegSegment::new_with_contents(*marker, contents.to_vec().into()),
+        );
+    }
+    jpeg.encoder().bytes().to_vec()
+}
+
+#[test]
+fn jpeg_drops_c2pa_vendor_segments_and_comments() {
+    let original = image_bytes(ImageFormat::Jpeg);
+    let jumbf: &[u8] = b"JP\0\0\0\0\0\x01jumbc2pa private manifest";
+    let input = jpeg_with_segments(
+        &original,
+        &[
+            (0xeb, jumbf),                                  // APP11 C2PA / JUMBF
+            (0xec, b"Ducky\0private copyright"),            // APP12
+            (0xe3, b"vendor private"),                      // APP3
+            (0xe2, b"FPXR\0private"),                       // APP2, not ICC
+            (0xe0, b"JFXX\0\x10private thumbnail"),         // APP0 extension
+            (0xef, b"private"),                             // APP15
+            (0xfe, b"private comment"),                     // COM
+        ],
+    );
+    let output = image_clean::strip(input, ImageFormat::Jpeg).unwrap();
+    assert_eq!(output, original);
+    assert!(!output.windows(7).any(|w| w == b"private"));
+}
+
+#[test]
+fn jpeg_keeps_colour_data_and_blanks_jfif_thumbnail() {
+    let original = image_bytes(ImageFormat::Jpeg);
+    let icc: &[u8] = b"ICC_PROFILE\0\x01\x01profile bytes";
+    let adobe: &[u8] = b"Adobe\0\x64\0\0\0\0\x01";
+    let kept = jpeg_with_segments(&original, &[(0xe2, icc), (0xee, adobe)]);
+    assert_eq!(
+        image_clean::strip(kept.clone(), ImageFormat::Jpeg).unwrap(),
+        kept
+    );
+
+    // A JFIF header with a 1x1 RGB thumbnail.
+    let mut jpeg = Jpeg::from_bytes(original.clone().into()).unwrap();
+    let mut jfif = b"JFIF\0\x01\x02\0\0\x01\0\x01".to_vec();
+    jfif.extend_from_slice(&[1, 1, 0xaa, 0xbb, 0xcc]);
+    jpeg.segments_mut()
+        .insert(0, JpegSegment::new_with_contents(0xe0, jfif.into()));
+    jpeg.segments_mut().remove(1); // the encoder's own JFIF header
+    let output = image_clean::strip(jpeg.encoder().bytes().to_vec(), ImageFormat::Jpeg).unwrap();
+    let clean = Jpeg::from_bytes(output.into()).unwrap();
+    let header = clean.segment_by_marker(0xe0).unwrap().contents();
+    assert_eq!(header.as_ref(), b"JFIF\0\x01\x02\0\0\x01\0\x01\0\0");
+}
+
+#[test]
+fn png_drops_c2pa_and_private_chunks_and_keeps_colour_chunks() {
+    let original = image_bytes(ImageFormat::Png);
+    let mut png = Png::from_bytes(original.clone().into()).unwrap();
+    for kind in [*b"pHYs", *b"gAMA"] {
+        png.chunks_mut()
+            .insert(1, PngChunk::new(kind, vec![0, 0, 0, 1].into()));
+    }
+    let kept = png.clone().encoder().bytes().to_vec();
+    for kind in [*b"caBX", *b"tIME", *b"prVW", *b"vpAg", *b"sPLT"] {
+        png.chunks_mut()
+            .insert(1, PngChunk::new(kind, b"private".as_slice().into()));
+    }
+    let output = image_clean::strip(png.encoder().bytes().to_vec(), ImageFormat::Png).unwrap();
+    assert_eq!(output, kept);
+}
+
+#[test]
+fn webp_drops_c2pa_and_unknown_chunks() {
+    let original = image_bytes(ImageFormat::WebP);
+    let mut webp = WebP::from_bytes(original.clone().into()).unwrap();
+    for id in [*b"C2PA", *b"XYZW"] {
+        webp.chunks_mut().push(RiffChunk::new(
+            id,
+            RiffContent::Data(b"private".as_slice().into()),
+        ));
+    }
+    let output = image_clean::strip(webp.encoder().bytes().to_vec(), ImageFormat::WebP).unwrap();
+    assert_eq!(output, original);
 }
