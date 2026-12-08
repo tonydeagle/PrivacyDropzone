@@ -28,6 +28,16 @@ Privacy Dropzone is a small native Linux app that removes GPS coordinates, camer
 
 ## Install
 
+### Flatpak (any distro)
+
+Download `privacy-dropzone-<version>-x86_64.flatpak` from the [releases page](https://github.com/tonydeagle/PrivacyDropzone/releases) and install it:
+
+```sh
+flatpak install --user privacy-dropzone-*-x86_64.flatpak
+```
+
+The GNOME runtime it needs is fetched from Flathub automatically. The app runs sandboxed with no network access. It can read and write your home folder and mounted drives, so cleaned copies can be saved next to the originals. The file manager integrations are not available in the Flatpak. Updates are not automatic: install the newer file over the old one when a new release comes out.
+
 ### Prebuilt binary
 
 Download `privacy-dropzone-<version>-x86_64-linux.tar.gz` from the [releases page](https://github.com/tonydeagle/PrivacyDropzone/releases). You need GTK4 and libadwaita installed (they are already present on most GNOME and KDE desktops).

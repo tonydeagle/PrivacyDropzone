@@ -3,12 +3,19 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  # Rebuild only the Flatpak bundle for an existing release.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag, e.g. v1.0.3
+        required: true
 
 permissions:
   contents: write
 
 jobs:
   release:
+    if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -62,3 +69,44 @@ jobs:
           files: |
             dist/*.tar.gz
             dist/*.sha256
+
+  flatpak:
+    needs: release
+    if: ${{ !cancelled() && (needs.release.result == 'success' || needs.release.result == 'skipped') }}
+    runs-on: ubuntu-24.04
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Build from the tagged source
+        run: |
+          echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"
+          # The committed manifest pins the previous release for Flathub;
+          # build this checkout instead.
+          sed -e '/- type: git/,/tag-pattern/c\      - type: dir\n        path: ../..' \
+            packaging/flatpak/io.github.tonydeagle.PrivacyDropzone.yml \
+            > packaging/flatpak/release-build.yml
+
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6.8
+        with:
+          manifest-path: packaging/flatpak/release-build.yml
+          bundle: privacy-dropzone-${{ env.VERSION }}-x86_64.flatpak
+          cache-key: flatpak-builder-${{ github.sha }}
+          upload-artifact: false
+
+      - name: Checksum
+        run: sha256sum "privacy-dropzone-${VERSION}-x86_64.flatpak" > "privacy-dropzone-${VERSION}-x86_64.flatpak.sha256"
+
+      - name: Attach to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.TAG }}
+          files: |
+            privacy-dropzone-${{ env.VERSION }}-x86_64.flatpak
+            privacy-dropzone-${{ env.VERSION }}-x86_64.flatpak.sha256
