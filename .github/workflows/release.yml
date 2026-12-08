@@ -84,12 +84,16 @@ jobs:
       - name: Install flatpak-builder
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends flatpak
+          sudo apt-get install -y --no-install-recommends flatpak dbus
           # Ubuntu 24.04 blocks the unprivileged user namespaces the build sandbox needs.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-          # Flathub's packaged builder ships every tool the build needs.
-          flatpak install --user -y --noninteractive flathub org.flatpak.Builder
+          # Flathub's packaged builder ships every tool the build needs. The
+          # SDKs are installed up front: the builder can't install them itself
+          # without a desktop session. Keep these in step with the manifest.
+          flatpak install --user -y --noninteractive flathub org.flatpak.Builder \
+            org.gnome.Sdk//51 org.gnome.Platform//51 \
+            org.freedesktop.Sdk.Extension.rust-stable//26.08
 
       - name: Build Flatpak bundle from the tagged source
         run: |
@@ -101,7 +105,7 @@ jobs:
             packaging/flatpak/io.github.tonydeagle.PrivacyDropzone.yml \
             > packaging/flatpak/release-build.yml
           # Keep build output outside the source folder that gets copied in.
-          flatpak run org.flatpak.Builder --user --install-deps-from=flathub --force-clean \
+          dbus-run-session -- flatpak run org.flatpak.Builder --user --force-clean \
             --disable-rofiles-fuse --state-dir="$RUNNER_TEMP/state" \
             --repo="$RUNNER_TEMP/repo" "$RUNNER_TEMP/build" \
             packaging/flatpak/release-build.yml
