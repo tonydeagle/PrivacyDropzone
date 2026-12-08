@@ -116,9 +116,11 @@ fn build_integration_row(
         Err(err) => format!("{} ({})", loaded.meta.subtitle, err),
     };
 
+    // Row subtitles are parsed as Pango markup; ours are plain text that can
+    // contain "&" or error messages with arbitrary file paths.
     let row = adw::ActionRow::builder()
         .title(loaded.meta.title)
-        .subtitle(&subtitle)
+        .subtitle(gtk4::glib::markup_escape_text(&subtitle).as_str())
         .build();
 
     let switch = gtk4::Switch::builder()

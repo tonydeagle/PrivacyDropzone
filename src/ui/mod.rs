@@ -80,9 +80,20 @@ const APP_CSS: &str = r#"
 }
 "#;
 
+/// libadwaita 1.6+ derives `@accent_color` from an accent set in a separate
+/// stylesheet, so in app CSS it resolves to black; those versions provide the
+/// `--accent-color` variable instead. Older versions only have the named color.
+fn app_css(adw_minor: u32) -> String {
+    if adw_minor >= 6 {
+        APP_CSS.replace("@accent_color", "var(--accent-color)")
+    } else {
+        APP_CSS.to_owned()
+    }
+}
+
 fn load_css() {
     let provider = gtk4::CssProvider::new();
-    provider.load_from_data(APP_CSS);
+    provider.load_from_data(&app_css(adw::minor_version()));
     if let Some(display) = gdk::Display::default() {
         gtk4::style_context_add_provider_for_display(
             &display,
@@ -174,6 +185,15 @@ pub fn run(initial_files: Vec<PathBuf>) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accent_color_uses_css_variable_on_current_libadwaita() {
+        assert!(app_css(5).contains("@accent_color"));
+        let css = app_css(10);
+        assert!(!css.contains("@accent_color"));
+        assert!(css.contains("var(--accent-color)"));
+        assert!(css.contains("@accent_bg_color"));
+    }
 
     #[test]
     fn build_app_args_preserves_end_of_options_for_dash_filenames() {
