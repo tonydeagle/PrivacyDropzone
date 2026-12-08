@@ -2,7 +2,7 @@
 
 pkgname=privacy-dropzone-bin
 _pkgname=privacy-dropzone
-pkgver=1.0.2
+pkgver=1.0.3
 pkgrel=1
 pkgdesc='Offline GTK4 app for stripping metadata from photos and PDFs (prebuilt binary)'
 arch=('x86_64')
@@ -13,7 +13,7 @@ provides=("$_pkgname=$pkgver")
 conflicts=("$_pkgname")
 options=('!strip' '!debug')
 source=("$url/releases/download/v$pkgver/$_pkgname-$pkgver-x86_64-linux.tar.gz")
-sha256sums=('f033d00af084af43bdd81a7704e80255b2db9deda04744ad2ddf6d3cbfbc9f40')
+sha256sums=('8a3a11ae52e2467a2e3d7dfacf5afd58c77089f30bd56a529f426fc182bfe5a9')
 
 package() {
   cd "$_pkgname-$pkgver-x86_64-linux"
