@@ -71,13 +71,6 @@ const APP_CSS: &str = r#"
     background-color: alpha(@window_fg_color, 0.08);
     color: alpha(@window_fg_color, 0.72);
 }
-
-.convert-panel {
-    background-color: alpha(@card_bg_color, 0.7);
-    border: 1px solid alpha(@window_fg_color, 0.10);
-    border-radius: 10px;
-    padding: 8px 10px;
-}
 "#;
 
 /// libadwaita 1.6+ derives `@accent_color` from an accent set in a separate

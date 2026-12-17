@@ -10,7 +10,10 @@ use std::{
 
 use gtk4::{gdk, gio, glib, pango, prelude::*};
 use image::{DynamicImage, ImageFormat, codecs::jpeg::JpegEncoder, imageops::FilterType};
-use libadwaita::{self as adw, prelude::AdwApplicationWindowExt};
+use libadwaita::{
+    self as adw,
+    prelude::{ActionRowExt, AdwApplicationWindowExt, ExpanderRowExt},
+};
 use lopdf::Document;
 
 use crate::{
@@ -292,6 +295,140 @@ enum ConvertFormat {
     Webp,
 }
 
+impl ConvertFormat {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Jpg => "JPG",
+            Self::Webp => "WebP",
+        }
+    }
+}
+
+/// Image conversion settings applied by Clean when switched on.
+#[derive(Clone, Copy)]
+struct Conversion {
+    format: ConvertFormat,
+    quality: u8,
+    max_dimension: Option<u32>,
+}
+
+impl Conversion {
+    fn label(&self) -> String {
+        match self.format {
+            ConvertFormat::Jpg => format!("JPG (Q{})", self.quality),
+            ConvertFormat::Webp => "WebP".to_string(),
+        }
+    }
+
+    /// One-line summary shown under "Convert images".
+    fn summary(&self) -> String {
+        let mut text = match self.format {
+            ConvertFormat::Jpg => format!("To JPG, quality {}", self.quality),
+            ConvertFormat::Webp => "To lossless WebP".to_string(),
+        };
+        if let Some(limit) = self.max_dimension {
+            text.push_str(&format!(", max {limit} px"));
+        }
+        text
+    }
+}
+
+fn clean_label(total: usize, converting: bool) -> String {
+    match (total, converting) {
+        (0, _) => "Clean".to_string(),
+        (n, true) => format!("Clean & Convert {n} {}", plural(n, "File", "Files")),
+        (n, false) => format!("Clean {n} {}", plural(n, "File", "Files")),
+    }
+}
+
+/// Cleans queue items (id, path, is image), converting the images when a
+/// conversion is given, and reports each outcome through `send`. Returns the
+/// summary toast, or `None` once `send` reports the window is gone.
+fn clean_items(
+    work: Vec<(u64, PathBuf, bool)>,
+    conversion: Option<Conversion>,
+    send: &mut impl FnMut(u64, ProcessOutcome) -> bool,
+) -> Option<String> {
+    let (to_convert, to_clean): (Vec<_>, Vec<_>) = work
+        .into_iter()
+        .map(|(id, path, is_image)| (id, path, is_image && conversion.is_some()))
+        .partition(|(_, _, convert)| *convert);
+    let mut saved = 0usize;
+    let mut failed = 0usize;
+    let mut send = |id: u64, outcome: ProcessOutcome| {
+        match outcome {
+            ProcessOutcome::Saved(_) => saved += 1,
+            _ => failed += 1,
+        }
+        send(id, outcome)
+    };
+
+    if !run_batch(&to_clean, &Options::default(), &mut send) {
+        return None;
+    }
+    if let Some(c) = &conversion {
+        match c.format {
+            ConvertFormat::Jpg => {
+                for (id, path, _) in &to_convert {
+                    let outcome = match convert_jpeg_with_quality(path, c.quality, c.max_dimension)
+                    {
+                        Ok(out) => ProcessOutcome::Saved(out),
+                        Err(err) => ProcessOutcome::Failed(err),
+                    };
+                    if !send(*id, outcome) {
+                        return None;
+                    }
+                }
+            }
+            ConvertFormat::Webp => {
+                let options = Options {
+                    format: Some(ImageFormat::WebP),
+                    max_dimension: c.max_dimension,
+                    ..Options::default()
+                };
+                if !run_batch(&to_convert, &options, &mut send) {
+                    return None;
+                }
+            }
+        }
+    }
+
+    let toast = if failed == 0 {
+        format!("Cleaned {saved} {}", plural(saved, "file", "files"))
+    } else if saved == 0 {
+        format!("Failed to clean {failed} {}", plural(failed, "file", "files"))
+    } else {
+        format!("Cleaned {saved}, {failed} failed")
+    };
+    Some(match (&conversion, saved) {
+        (Some(c), 1..) => format!("{toast} · images saved as {}", c.format.name()),
+        _ => toast,
+    })
+}
+
+/// Runs `processor::batch` over queue items, reporting each outcome through
+/// `send`. Returns false once `send` reports the window is gone.
+fn run_batch(
+    items: &[(u64, PathBuf, bool)],
+    options: &Options,
+    send: &mut impl FnMut(u64, ProcessOutcome) -> bool,
+) -> bool {
+    if items.is_empty() {
+        return true;
+    }
+    let paths: Vec<PathBuf> = items.iter().map(|(_, path, _)| path.clone()).collect();
+    for ((id, _, _), (_, result)) in items.iter().zip(processor::batch(&paths, options)) {
+        let outcome = match result {
+            Ok(out) => ProcessOutcome::Saved(out),
+            Err(e) => ProcessOutcome::Failed(e.to_string()),
+        };
+        if !send(*id, outcome) {
+            return false;
+        }
+    }
+    true
+}
+
 const OPEN_FOLDER_ACTION_NAME: &str = "open-output-folder";
 const OPEN_FOLDER_ACTION: &str = "win.open-output-folder";
 
@@ -319,14 +456,15 @@ struct WindowInner {
     clear_btn: gtk4::Button,
     add_btn: gtk4::Button,
     clean_all_btn: gtk4::Button,
-    convert_btn: gtk4::Button,
     merge_btn: gtk4::Button,
+    bottom_area: gtk4::Box,
+    options_list: gtk4::ListBox,
+    convert_row: adw::ExpanderRow,
     jpg_toggle: gtk4::ToggleButton,
     webp_toggle: gtk4::ToggleButton,
     quality_adj: gtk4::Adjustment,
-    quality_scale: gtk4::Scale,
-    quality_spin: gtk4::SpinButton,
-    max_dim_check: gtk4::CheckButton,
+    quality_row: adw::ActionRow,
+    max_dim_switch: gtk4::Switch,
     max_dim_spin: gtk4::SpinButton,
     status_box: gtk4::Box,
     status_spinner: gtk4::Spinner,
@@ -466,122 +604,125 @@ impl DropzoneWindow {
         status_box.append(&status_spinner);
         status_box.append(&status_label);
 
-        // Convert & Compress controls panel
-        let convert_panel = gtk4::Box::builder()
-            .orientation(gtk4::Orientation::Vertical)
-            .spacing(6)
-            .build();
-        convert_panel.add_css_class("convert-panel");
-
-        let format_row = gtk4::Box::builder()
-            .orientation(gtk4::Orientation::Horizontal)
-            .spacing(8)
-            .build();
-
+        // Image options. Off by default, so Clean keeps each image's format
+        // and pixels; switched on, Clean also converts the images.
         let format_group = gtk4::Box::builder()
             .orientation(gtk4::Orientation::Horizontal)
+            .valign(gtk4::Align::Center)
             .build();
         format_group.add_css_class("linked");
 
         let jpg_toggle = gtk4::ToggleButton::builder()
             .label("JPG")
             .active(true)
-            .tooltip_text("Convert images to JPEG")
+            .tooltip_text("Smaller files, adjustable quality")
             .build();
         let webp_toggle = gtk4::ToggleButton::builder()
             .label("WebP")
             .group(&jpg_toggle)
-            .tooltip_text("Convert images to lossless WebP")
+            .tooltip_text("Lossless WebP")
             .build();
         format_group.append(&jpg_toggle);
         format_group.append(&webp_toggle);
 
-        let quality_label = gtk4::Label::builder().label("Quality").build();
-        quality_label.add_css_class("caption");
+        let format_row = adw::ActionRow::builder().title("Format").build();
+        format_row.add_suffix(&format_group);
 
         let quality_adj = gtk4::Adjustment::new(85.0, 1.0, 100.0, 1.0, 10.0, 0.0);
         let quality_scale = gtk4::Scale::builder()
             .orientation(gtk4::Orientation::Horizontal)
             .adjustment(&quality_adj)
             .draw_value(false)
-            .hexpand(true)
-            .tooltip_text("JPEG output quality (1–100)")
+            .width_request(130)
+            .valign(gtk4::Align::Center)
+            .tooltip_text("JPEG quality (1–100)")
             .build();
         let quality_spin = gtk4::SpinButton::builder()
             .adjustment(&quality_adj)
             .digits(0)
             .width_chars(3)
-            .tooltip_text("JPEG output quality (1–100)")
+            .valign(gtk4::Align::Center)
+            .tooltip_text("JPEG quality (1–100)")
             .build();
+        let quality_row = adw::ActionRow::builder().title("Quality").build();
+        quality_row.add_suffix(&quality_scale);
+        quality_row.add_suffix(&quality_spin);
 
-        format_row.append(&format_group);
-        format_row.append(&quality_label);
-        format_row.append(&quality_scale);
-        format_row.append(&quality_spin);
-
-        let resize_row = gtk4::Box::builder()
-            .orientation(gtk4::Orientation::Horizontal)
-            .spacing(8)
-            .build();
-
-        let max_dim_check = gtk4::CheckButton::builder()
-            .label("Max px")
-            .tooltip_text("Resize images to fit inside this square without upscaling")
-            .build();
         let max_dim_adj = gtk4::Adjustment::new(1920.0, 64.0, 16384.0, 64.0, 256.0, 0.0);
         let max_dim_spin = gtk4::SpinButton::builder()
             .adjustment(&max_dim_adj)
             .digits(0)
             .width_chars(5)
+            .valign(gtk4::Align::Center)
             .sensitive(false)
             .tooltip_text("Maximum width or height in pixels")
             .build();
-
-        let convert_btn = gtk4::Button::builder()
-            .label("Convert & Compress")
-            .hexpand(true)
-            .sensitive(false)
+        let max_dim_switch = gtk4::Switch::builder()
+            .valign(gtk4::Align::Center)
+            .tooltip_text("Shrink images larger than this; smaller ones are not enlarged")
             .build();
+        let resize_row = adw::ActionRow::builder()
+            .title("Shrink large images")
+            .subtitle("Maximum width or height, in pixels")
+            .build();
+        resize_row.add_suffix(&max_dim_spin);
+        resize_row.add_suffix(&max_dim_switch);
 
-        resize_row.append(&max_dim_check);
-        resize_row.append(&max_dim_spin);
-        resize_row.append(&convert_btn);
+        let convert_row = adw::ExpanderRow::builder()
+            .title("Convert images")
+            .show_enable_switch(true)
+            .enable_expansion(false)
+            .build();
+        convert_row.add_row(&format_row);
+        convert_row.add_row(&quality_row);
+        convert_row.add_row(&resize_row);
 
-        convert_panel.append(&format_row);
-        convert_panel.append(&resize_row);
+        let options_list = gtk4::ListBox::builder()
+            .selection_mode(gtk4::SelectionMode::None)
+            .visible(false)
+            .build();
+        options_list.add_css_class("boxed-list");
+        options_list.append(&convert_row);
 
-        // Primary one-click actions row
+        // Primary actions: Clean always; Merge only once 2+ PDFs are queued.
         let actions_row = gtk4::Box::builder()
             .orientation(gtk4::Orientation::Horizontal)
             .spacing(8)
             .homogeneous(true)
             .build();
 
-        let clean_all_btn = gtk4::Button::builder()
-            .label("Clean All")
-            .sensitive(false)
-            .build();
+        let clean_all_btn = gtk4::Button::builder().label("Clean").build();
         clean_all_btn.add_css_class("suggested-action");
+        clean_all_btn.add_css_class("pill");
 
         let merge_btn = gtk4::Button::builder()
             .label("Merge PDFs")
-            .sensitive(false)
-            .tooltip_text("Queue 2 or more PDFs to merge them in order")
+            .visible(false)
+            .tooltip_text("Combine the queued PDFs, in list order, into one clean PDF")
             .build();
+        merge_btn.add_css_class("pill");
 
         actions_row.append(&clean_all_btn);
         actions_row.append(&merge_btn);
 
         let bottom_dock = gtk4::Box::builder()
             .orientation(gtk4::Orientation::Vertical)
-            .spacing(8)
-            .margin_top(8)
+            .spacing(10)
+            .margin_top(10)
             .margin_bottom(12)
             .margin_start(12)
             .margin_end(12)
             .build();
-        bottom_dock.append(&convert_panel);
+        bottom_dock.append(&options_list);
         bottom_dock.append(&actions_row);
+
+        // Hidden while the queue is empty: the dropzone is the only thing to do.
+        let bottom_area = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Vertical)
+            .visible(false)
+            .build();
+        bottom_area.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
+        bottom_area.append(&bottom_dock);
 
         let content_box = gtk4::Box::builder()
             .orientation(gtk4::Orientation::Vertical)
@@ -589,8 +730,7 @@ impl DropzoneWindow {
             .build();
         content_box.append(&stack);
         content_box.append(&status_box);
-        content_box.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
-        content_box.append(&bottom_dock);
+        content_box.append(&bottom_area);
 
         toast_overlay.set_child(Some(&content_box));
 
@@ -615,14 +755,15 @@ impl DropzoneWindow {
                 clear_btn,
                 add_btn,
                 clean_all_btn,
-                convert_btn,
                 merge_btn,
+                bottom_area,
+                options_list,
+                convert_row,
                 jpg_toggle,
                 webp_toggle,
                 quality_adj,
-                quality_scale,
-                quality_spin,
-                max_dim_check,
+                quality_row,
+                max_dim_switch,
                 max_dim_spin,
                 status_box,
                 status_spinner,
@@ -772,29 +913,32 @@ impl DropzoneWindow {
             this_clear.rebuild_list();
         });
 
+        // Any change to the image options updates their summary and the
+        // Clean button label.
+        let this_convert = self.clone();
+        self.inner
+            .convert_row
+            .connect_enable_expansion_notify(move |_| this_convert.sync_chrome());
         let this_format = self.clone();
-        self.inner.jpg_toggle.connect_toggled(move |_| {
-            this_format.sync_convert_sensitivity();
-        });
-
-        let this_webp = self.clone();
-        self.inner.webp_toggle.connect_toggled(move |_| {
-            this_webp.sync_convert_sensitivity();
-        });
-
+        self.inner
+            .jpg_toggle
+            .connect_toggled(move |_| this_format.sync_chrome());
+        let this_quality = self.clone();
+        self.inner
+            .quality_adj
+            .connect_value_changed(move |_| this_quality.sync_chrome());
         let this_max = self.clone();
-        self.inner.max_dim_check.connect_toggled(move |_| {
-            this_max.sync_convert_sensitivity();
-        });
+        self.inner
+            .max_dim_switch
+            .connect_active_notify(move |_| this_max.sync_chrome());
+        let this_max_value = self.clone();
+        self.inner
+            .max_dim_spin
+            .connect_value_changed(move |_| this_max_value.sync_chrome());
 
         let this_clean = self.clone();
         self.inner.clean_all_btn.connect_clicked(move |_| {
             this_clean.run_clean_all();
-        });
-
-        let this_convert = self.clone();
-        self.inner.convert_btn.connect_clicked(move |_| {
-            this_convert.run_convert_and_compress();
         });
 
         let this_merge = self.clone();
@@ -915,41 +1059,34 @@ impl DropzoneWindow {
         }
     }
 
-    fn sync_convert_sensitivity(&self) {
-        let busy = *self.inner.busy.borrow();
-        let image_count = self.inner.queue.borrow().image_count();
-        let is_jpg = self.selected_convert_format() == ConvertFormat::Jpg;
+    /// The conversion Clean applies to images, or `None` when switched off.
+    fn conversion(&self) -> Option<Conversion> {
+        let inner = &self.inner;
+        inner.convert_row.enables_expansion().then(|| Conversion {
+            format: self.selected_convert_format(),
+            quality: inner.quality_adj.value().round().clamp(1.0, 100.0) as u8,
+            max_dimension: inner
+                .max_dim_switch
+                .is_active()
+                .then(|| inner.max_dim_spin.value().round().max(1.0) as u32),
+        })
+    }
 
-        self.inner.jpg_toggle.set_sensitive(!busy);
-        self.inner.webp_toggle.set_sensitive(!busy);
-
-        let quality_enabled = !busy && is_jpg;
-        self.inner.quality_scale.set_sensitive(quality_enabled);
-        self.inner.quality_spin.set_sensitive(quality_enabled);
-        let quality_tip = if is_jpg {
-            "JPEG output quality (1–100)"
-        } else {
-            "WebP output is lossless; quality applies to JPEG"
-        };
-        self.inner.quality_scale.set_tooltip_text(Some(quality_tip));
-        self.inner.quality_spin.set_tooltip_text(Some(quality_tip));
-
-        self.inner.max_dim_check.set_sensitive(!busy);
-        self.inner
+    fn sync_image_options(&self, busy: bool, image_count: usize) {
+        let inner = &self.inner;
+        inner.options_list.set_visible(image_count > 0);
+        inner.options_list.set_sensitive(!busy);
+        inner
+            .quality_row
+            .set_visible(self.selected_convert_format() == ConvertFormat::Jpg);
+        inner
             .max_dim_spin
-            .set_sensitive(!busy && self.inner.max_dim_check.is_active());
-
-        self.inner
-            .convert_btn
-            .set_sensitive(!busy && image_count > 0);
-        if image_count > 0 {
-            let fmt = if is_jpg { "JPG" } else { "WebP" };
-            self.inner
-                .convert_btn
-                .set_label(&format!("Convert to {fmt}"));
-        } else {
-            self.inner.convert_btn.set_label("Convert & Compress");
-        }
+            .set_sensitive(inner.max_dim_switch.is_active());
+        let summary = match self.conversion() {
+            Some(conversion) => conversion.summary(),
+            None => "Off: images keep their format and quality".to_string(),
+        };
+        inner.convert_row.set_subtitle(&summary);
     }
 
     fn sync_chrome(&self) {
@@ -957,11 +1094,13 @@ impl DropzoneWindow {
         let queue = self.inner.queue.borrow();
         let total = queue.items.len();
         let pdf_count = queue.pdf_count();
+        let image_count = queue.image_count();
         drop(queue);
 
         self.inner
             .stack
             .set_visible_child_name(if total == 0 { "empty" } else { "list" });
+        self.inner.bottom_area.set_visible(total > 0);
 
         let subtitle = match total {
             0 => "100% Offline".to_string(),
@@ -973,20 +1112,18 @@ impl DropzoneWindow {
         self.inner.add_btn.set_sensitive(!busy);
         self.inner.clear_btn.set_sensitive(!busy && total > 0);
         self.inner.clean_all_btn.set_sensitive(!busy && total > 0);
-        self.inner.clean_all_btn.set_label(&if total > 0 {
-            format!("Clean All ({total})")
-        } else {
-            "Clean All".to_string()
-        });
+        let converting = image_count > 0 && self.conversion().is_some();
+        self.inner
+            .clean_all_btn
+            .set_label(&clean_label(total, converting));
 
-        self.inner.merge_btn.set_sensitive(!busy && pdf_count >= 2);
-        self.inner.merge_btn.set_label(&if pdf_count >= 2 {
-            format!("Merge {pdf_count} PDFs")
-        } else {
-            "Merge PDFs".to_string()
-        });
+        self.inner.merge_btn.set_visible(pdf_count >= 2);
+        self.inner.merge_btn.set_sensitive(!busy);
+        self.inner
+            .merge_btn
+            .set_label(&format!("Merge {pdf_count} PDFs"));
 
-        self.sync_convert_sensitivity();
+        self.sync_image_options(busy, image_count);
     }
 
     fn set_busy(&self, busy: bool, status: Option<&str>) {
@@ -1157,165 +1294,47 @@ impl DropzoneWindow {
             .build()
     }
 
+    /// Cleans every queued file. With image conversion switched on, images
+    /// are also converted (which strips their metadata too); PDFs are always
+    /// cleaned as they are.
     fn run_clean_all(&self) {
         if *self.inner.busy.borrow() {
             return;
         }
-        let work: Vec<(u64, PathBuf)> = self
+        let work: Vec<(u64, PathBuf, bool)> = self
             .inner
             .queue
             .borrow()
             .items
             .iter()
-            .map(|item| (item.id, item.path.clone()))
+            .map(|item| (item.id, item.path.clone(), item.kind.is_image()))
             .collect();
         if work.is_empty() {
             return;
         }
+        let conversion = self
+            .conversion()
+            .filter(|_| work.iter().any(|(_, _, is_image)| *is_image));
 
-        self.set_busy(true, Some(&format!("Cleaning {} file(s)…", work.len())));
-
-        let (tx, rx) = async_channel::unbounded::<JobEvent>();
-        thread::spawn(move || {
-            let paths: Vec<PathBuf> = work.iter().map(|(_, p)| p.clone()).collect();
-            let options = Options::default();
-            let mut cleaned = 0usize;
-            let mut failed = 0usize;
-            for ((id, _), (_, result)) in work.iter().zip(processor::batch(&paths, &options)) {
-                let outcome = match result {
-                    Ok(out) => {
-                        cleaned += 1;
-                        ProcessOutcome::Saved(out)
-                    }
-                    Err(e) => {
-                        failed += 1;
-                        ProcessOutcome::Failed(e.to_string())
-                    }
-                };
-                if tx
-                    .send_blocking(JobEvent::ItemResult { id: *id, outcome })
-                    .is_err()
-                {
-                    return;
-                }
-            }
-            let toast = if failed == 0 {
-                format!("Cleaned {cleaned} {}", plural(cleaned, "file", "files"))
-            } else if cleaned == 0 {
-                format!("Failed to clean {failed} {}", plural(failed, "file", "files"))
-            } else {
-                format!("Cleaned {cleaned}, {failed} failed")
-            };
-            let _ = tx.send_blocking(JobEvent::Finished { toast });
-        });
-
-        self.attach_job_receiver(rx);
-    }
-
-    fn run_convert_and_compress(&self) {
-        if *self.inner.busy.borrow() {
-            return;
-        }
-        let work: Vec<(u64, PathBuf)> = self
-            .inner
-            .queue
-            .borrow()
-            .items
-            .iter()
-            .filter(|item| item.kind.is_image())
-            .map(|item| (item.id, item.path.clone()))
-            .collect();
-        if work.is_empty() {
-            self.show_toast("No images queued to convert");
-            return;
-        }
-
-        let format = self.selected_convert_format();
-        let quality = self.inner.quality_adj.value().round().clamp(1.0, 100.0) as u8;
-        let max_dimension = self
-            .inner
-            .max_dim_check
-            .is_active()
-            .then(|| self.inner.max_dim_spin.value().round().max(1.0) as u32);
-
-        let fmt_label = match format {
-            ConvertFormat::Jpg => format!("JPG (Q{quality})"),
-            ConvertFormat::Webp => "WebP".to_string(),
+        let status = match &conversion {
+            Some(c) => format!(
+                "Cleaning {} file(s), converting images to {}…",
+                work.len(),
+                c.label()
+            ),
+            None => format!("Cleaning {} file(s)…", work.len()),
         };
-        self.set_busy(
-            true,
-            Some(&format!("Converting {} image(s) to {fmt_label}…", work.len())),
-        );
+        self.set_busy(true, Some(&status));
 
         let (tx, rx) = async_channel::unbounded::<JobEvent>();
         thread::spawn(move || {
-            let mut converted = 0usize;
-            let mut failed = 0usize;
-
-            match format {
-                ConvertFormat::Jpg => {
-                    for (id, path) in &work {
-                        let outcome = match convert_jpeg_with_quality(path, quality, max_dimension) {
-                            Ok(out) => {
-                                converted += 1;
-                                ProcessOutcome::Saved(out)
-                            }
-                            Err(err) => {
-                                failed += 1;
-                                ProcessOutcome::Failed(err)
-                            }
-                        };
-                        if tx
-                            .send_blocking(JobEvent::ItemResult { id: *id, outcome })
-                            .is_err()
-                        {
-                            return;
-                        }
-                    }
-                }
-                ConvertFormat::Webp => {
-                    let paths: Vec<PathBuf> = work.iter().map(|(_, p)| p.clone()).collect();
-                    let options = Options {
-                        format: Some(ImageFormat::WebP),
-                        max_dimension,
-                        ..Options::default()
-                    };
-                    for ((id, _), (_, result)) in work.iter().zip(processor::batch(&paths, &options))
-                    {
-                        let outcome = match result {
-                            Ok(out) => {
-                                converted += 1;
-                                ProcessOutcome::Saved(out)
-                            }
-                            Err(e) => {
-                                failed += 1;
-                                ProcessOutcome::Failed(e.to_string())
-                            }
-                        };
-                        if tx
-                            .send_blocking(JobEvent::ItemResult { id: *id, outcome })
-                            .is_err()
-                        {
-                            return;
-                        }
-                    }
-                }
-            }
-
-            let toast = if failed == 0 {
-                format!(
-                    "Converted {converted} {} to {fmt_label}",
-                    plural(converted, "image", "images")
-                )
-            } else if converted == 0 {
-                format!(
-                    "Failed to convert {failed} {}",
-                    plural(failed, "image", "images")
-                )
-            } else {
-                format!("Converted {converted} to {fmt_label}, {failed} failed")
+            let mut send = |id, outcome| {
+                tx.send_blocking(JobEvent::ItemResult { id, outcome })
+                    .is_ok()
             };
-            let _ = tx.send_blocking(JobEvent::Finished { toast });
+            if let Some(toast) = clean_items(work, conversion, &mut send) {
+                let _ = tx.send_blocking(JobEvent::Finished { toast });
+            }
         });
 
         self.attach_job_receiver(rx);
@@ -1756,5 +1775,82 @@ mod tests {
             vec![PathBuf::from("/tmp/my photo.jpg"), PathBuf::from("/tmp/doc.pdf")]
         );
         assert_eq!(skipped, 1);
+    }
+
+    #[test]
+    fn clean_button_label_counts_files_and_mentions_conversion() {
+        assert_eq!(clean_label(0, true), "Clean");
+        assert_eq!(clean_label(1, false), "Clean 1 File");
+        assert_eq!(clean_label(5, false), "Clean 5 Files");
+        assert_eq!(clean_label(3, true), "Clean & Convert 3 Files");
+    }
+
+    #[test]
+    fn conversion_summary_describes_format_quality_and_size_limit() {
+        let jpg = Conversion {
+            format: ConvertFormat::Jpg,
+            quality: 85,
+            max_dimension: None,
+        };
+        assert_eq!(jpg.summary(), "To JPG, quality 85");
+        assert_eq!(jpg.label(), "JPG (Q85)");
+        let webp = Conversion {
+            format: ConvertFormat::Webp,
+            max_dimension: Some(1920),
+            ..jpg
+        };
+        assert_eq!(webp.summary(), "To lossless WebP, max 1920 px");
+        assert_eq!(webp.label(), "WebP");
+    }
+
+    #[test]
+    fn clean_converts_images_and_cleans_pdfs_in_one_job() {
+        let dir = tempfile::tempdir().unwrap();
+        let photo = dir.path().join("photo.png");
+        DynamicImage::new_rgb8(30, 20).save(&photo).unwrap();
+        let doc = dir.path().join("doc.pdf");
+        let mut pdf = Document::with_version("1.5");
+        let pages = pdf.new_object_id();
+        let page = pdf.add_object(lopdf::dictionary! { "Type" => "Page", "Parent" => pages });
+        pdf.objects.insert(
+            pages,
+            lopdf::dictionary! { "Type" => "Pages", "Count" => 1, "Kids" => vec![page.into()] }
+                .into(),
+        );
+        let catalog = pdf.add_object(lopdf::dictionary! { "Type" => "Catalog", "Pages" => pages });
+        pdf.trailer.set("Root", catalog);
+        pdf.save(&doc).unwrap();
+        let work = vec![(1, photo.clone(), true), (2, doc.clone(), false)];
+
+        let mut outcomes = Vec::new();
+        let conversion = Conversion {
+            format: ConvertFormat::Jpg,
+            quality: 80,
+            max_dimension: Some(15),
+        };
+        let toast = clean_items(work.clone(), Some(conversion), &mut |id, outcome| {
+            outcomes.push((id, outcome));
+            true
+        })
+        .unwrap();
+        assert_eq!(toast, "Cleaned 2 files · images saved as JPG");
+        outcomes.sort_by_key(|(id, _)| *id);
+        let [(1, ProcessOutcome::Saved(jpg)), (2, ProcessOutcome::Saved(clean_pdf))] =
+            outcomes.as_slice()
+        else {
+            panic!("unexpected outcomes: {outcomes:?}");
+        };
+        assert_eq!(jpg, &dir.path().join("photo_clean.jpg"));
+        assert_eq!(image::image_dimensions(jpg).unwrap(), (15, 10));
+        assert_eq!(clean_pdf, &dir.path().join("doc_clean.pdf"));
+
+        // Switched off, images are cleaned in their own format.
+        let toast = clean_items(work, None, &mut |_, _| true).unwrap();
+        assert_eq!(toast, "Cleaned 2 files");
+        assert!(dir.path().join("photo_clean.png").exists());
+
+        // A closed window stops the job without a summary.
+        let photo_only = vec![(1, photo, true)];
+        assert!(clean_items(photo_only, None, &mut |_, _| false).is_none());
     }
 }
