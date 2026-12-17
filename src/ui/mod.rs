@@ -1,3 +1,4 @@
+pub mod metadata;
 pub mod settings;
 pub mod window;
 

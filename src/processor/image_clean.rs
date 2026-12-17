@@ -62,14 +62,14 @@ fn orientation_exif(orientation: u16) -> Result<Bytes> {
 
 /// Application segments (APP0-APP15) and comments carry metadata such as
 /// Exif, XMP, IPTC, C2PA/JUMBF and vendor data. Everything else is image data.
-fn metadata_marker(marker: u8) -> bool {
+pub(super) fn metadata_marker(marker: u8) -> bool {
     matches!(marker, 0xe0..=0xef | 0xfe)
 }
 
 /// Allowlist of header metadata segments needed to display the image
 /// correctly: the JFIF header, ICC colour profiles and the Adobe colour
 /// transform. Any other application segment or comment is dropped.
-fn keep_jpeg_segment(marker: u8, contents: &[u8]) -> bool {
+pub(super) fn keep_jpeg_segment(marker: u8, contents: &[u8]) -> bool {
     match marker {
         0xe0 => contents.starts_with(b"JFIF\0"),
         0xe2 => contents.starts_with(b"ICC_PROFILE\0"),
@@ -80,12 +80,12 @@ fn keep_jpeg_segment(marker: u8, contents: &[u8]) -> bool {
 
 /// JFIF header without its optional embedded thumbnail, which may show the
 /// picture as it was before cropping or editing.
-const JFIF_HEADER_LEN: usize = 14;
+pub(super) const JFIF_HEADER_LEN: usize = 14;
 
 /// PNG chunks needed to decode and display the image. Text, Exif, time,
 /// C2PA (`caBX`) and private ancillary chunks are dropped. Critical chunks
 /// (uppercase first letter) are always kept because decoders require them.
-fn keep_png_chunk(kind: &[u8; 4]) -> bool {
+pub(super) fn keep_png_chunk(kind: &[u8; 4]) -> bool {
     kind[0].is_ascii_uppercase()
         || matches!(
             kind,
@@ -110,7 +110,7 @@ fn keep_png_chunk(kind: &[u8; 4]) -> bool {
 
 /// WebP chunks needed to decode and display the image. EXIF, XMP, C2PA and
 /// any other chunk is dropped.
-fn keep_webp_chunk(id: &[u8; 4]) -> bool {
+pub(super) fn keep_webp_chunk(id: &[u8; 4]) -> bool {
     matches!(
         id,
         b"VP8 " | b"VP8L" | b"VP8X" | b"ALPH" | b"ANIM" | b"ANMF" | b"ICCP"
@@ -120,7 +120,8 @@ fn keep_webp_chunk(id: &[u8; 4]) -> bool {
 // img-parts preserves everything from the first scan through EOF as one blob.
 // Walk the later scan boundaries to remove inter-scan metadata and anything
 // after the end of the image: trailers and appended images such as gain maps.
-fn clean_scans(bytes: &[u8], mut pos: usize, output: &mut Vec<u8>) -> Result<()> {
+/// Returns the position just after the primary image's EOI marker.
+pub(super) fn clean_scans(bytes: &[u8], mut pos: usize, output: &mut Vec<u8>) -> Result<usize> {
     let invalid = Error::Invalid("truncated JPEG scan");
     let mut start = pos;
     while let Some(offset) = bytes[pos..].iter().position(|&b| b == 0xff) {
@@ -135,7 +136,7 @@ fn clean_scans(bytes: &[u8], mut pos: usize, output: &mut Vec<u8>) -> Result<()>
             0x00 | 0x01 | 0xd0..=0xd7 => continue, // stuffed byte or standalone marker
             0xd9 => {
                 output.extend_from_slice(&bytes[start..pos]);
-                return Ok(());
+                return Ok(pos);
             }
             _ => {
                 let Some(&[hi, lo]) = bytes.get(pos..pos + 2) else {

@@ -716,3 +716,153 @@ fn ultra_hdr_jpeg_keeps_only_the_primary_image() {
     let converted = image_clean::convert(&input, ImageFormat::WebP, None).unwrap();
     image::load_from_memory(&converted).unwrap();
 }
+
+fn section<'a>(details: &'a details::Details, title: &str) -> &'a details::Section {
+    details
+        .sections
+        .iter()
+        .find(|s| s.title == title)
+        .unwrap_or_else(|| panic!("no {title} section in {details:#?}"))
+}
+
+fn value<'a>(section: &'a details::Section, label: &str) -> &'a str {
+    section
+        .fields
+        .iter()
+        .find(|f| f.label == label)
+        .map(|f| f.value.as_str())
+        .unwrap_or_else(|| panic!("no {label} in {section:#?}"))
+}
+
+#[test]
+fn image_details_group_exif_into_readable_sections() {
+    let fields = [
+        (Tag::Orientation, Value::Short(vec![6])),
+        (Tag::GPSLatitudeRef, Value::Ascii(vec![b"N".to_vec()])),
+        (
+            Tag::GPSLatitude,
+            Value::Rational(vec![(51, 1).into(), (30, 1).into(), (0, 1).into()]),
+        ),
+        (Tag::GPSLongitudeRef, Value::Ascii(vec![b"W".to_vec()])),
+        (
+            Tag::GPSLongitude,
+            Value::Rational(vec![(0, 1).into(), (7, 1).into(), (30, 1).into()]),
+        ),
+        (Tag::Make, Value::Ascii(vec![b"Example camera".to_vec()])),
+        (Tag::BodySerialNumber, Value::Ascii(vec![b"SN12345".to_vec()])),
+        (
+            Tag::DateTimeOriginal,
+            Value::Ascii(vec![b"2000:01:01 12:34:56".to_vec()]),
+        ),
+        (Tag::Artist, Value::Ascii(vec![b"Jo Example".to_vec()])),
+        (Tag::ExposureTime, Value::Rational(vec![(1, 250).into()])),
+    ]
+    .map(|(tag, value)| Field {
+        tag,
+        ifd_num: In::PRIMARY,
+        value,
+    });
+    let mut writer = Writer::new();
+    for field in &fields {
+        writer.push_field(field);
+    }
+    let mut tiff = Cursor::new(Vec::new());
+    writer.write(&mut tiff, false).unwrap();
+    let mut jpeg = Jpeg::from_bytes(with_exif(ImageFormat::Jpeg, tiff.into_inner()).into()).unwrap();
+    let xmp = [
+        &b"http://ns.adobe.com/xap/1.0/\0"[..],
+        br#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:CreatorTool="Photo Editor 9"><dc:creator xmlns:dc="http://purl.org/dc/elements/1.1/"><rdf:Seq><rdf:li>Jo Example</rdf:li></rdf:Seq></dc:creator></rdf:Description></rdf:RDF></x:xmpmeta>"#,
+    ]
+    .concat();
+    jpeg.segments_mut()
+        .insert(1, JpegSegment::new_with_contents(0xe1, xmp.into()));
+    jpeg.segments_mut()
+        .insert(1, JpegSegment::new_with_contents(0xfe, b"shot on holiday".to_vec().into()));
+    let input = jpeg.encoder().bytes().to_vec();
+
+    let details = details::image(&input, ImageFormat::Jpeg);
+    assert_eq!(
+        value(section(&details, "Location"), "Coordinates"),
+        "51.50000° N, 0.12500° W"
+    );
+    let camera = section(&details, "Camera & Software");
+    assert_eq!(value(camera, "Make"), "Example camera");
+    assert_eq!(value(camera, "Camera serial number"), "SN12345");
+    assert!(value(section(&details, "Date & Time"), "Taken").contains("12:34:56"));
+    assert_eq!(
+        value(section(&details, "Description & Ownership"), "Artist"),
+        "Jo Example"
+    );
+    assert!(value(section(&details, "Camera Settings"), "Exposure time").contains("1/250"));
+    let other = section(&details, "Other Embedded Data");
+    assert_eq!(value(other, "Comment"), "shot on holiday");
+    assert_eq!(value(other, "Creator Tool"), "Photo Editor 9");
+    assert_eq!(value(other, "creator"), "Jo Example");
+    // Orientation is kept, so it is a note rather than a listed field.
+    assert!(details.sections.iter().flat_map(|s| &s.fields).all(|f| f.label != "Orientation"));
+    assert_eq!(details.notes.len(), 1);
+
+    // After cleaning there is nothing left to list.
+    let cleaned = image_clean::strip(input, ImageFormat::Jpeg).unwrap();
+    assert!(details::image(&cleaned, ImageFormat::Jpeg).is_empty());
+}
+
+#[test]
+fn image_details_list_png_text_and_gain_maps() {
+    let mut png = Png::from_bytes(image_bytes(ImageFormat::Png).into()).unwrap();
+    let at = png.chunks().len() - 1;
+    png.chunks_mut().insert(
+        at,
+        PngChunk::new(*b"tEXt", b"Author\0Jo Example".to_vec().into()),
+    );
+    png.chunks_mut().insert(
+        at,
+        PngChunk::new(*b"tIME", vec![0x07, 0xd0, 1, 2, 3, 4, 5].into()),
+    );
+    let details = details::image(&png.encoder().bytes(), ImageFormat::Png);
+    assert_eq!(value(section(&details, "Text Fields"), "Author"), "Jo Example");
+    assert_eq!(
+        value(section(&details, "Other Embedded Data"), "Last modified"),
+        "2000-01-02 03:04:05 UTC"
+    );
+
+    let hdr = ultra_hdr_jpeg(&image_bytes(ImageFormat::Jpeg));
+    let details = details::image(&hdr, ImageFormat::Jpeg);
+    let other = section(&details, "Other Embedded Data");
+    assert!(other.fields.iter().any(|f| f.label == "Multi-picture index"));
+    assert!(other.fields.iter().any(|f| f.label.starts_with("Extra images")));
+}
+
+#[test]
+fn pdf_details_show_document_information_xmp_and_ids() {
+    let mut doc = Document::load_mem(&pdf("doc")).unwrap();
+    let info = doc.trailer.get(b"Info").unwrap().as_reference().unwrap();
+    let dict = doc.get_dictionary_mut(info).unwrap();
+    dict.set("CreationDate", Object::string_literal("D:20240305142233+01'00'"));
+    // UTF-16BE with a byte order mark, as many apps write it.
+    let mut title = vec![0xfe, 0xff];
+    title.extend("Lease ✓".encode_utf16().flat_map(u16::to_be_bytes));
+    dict.set("Title", Object::String(title, lopdf::StringFormat::Hexadecimal));
+    doc.trailer.set(
+        "ID",
+        vec![
+            Object::String(vec![0xab, 0xcd], lopdf::StringFormat::Hexadecimal),
+            Object::String(vec![0xab, 0xcd], lopdf::StringFormat::Hexadecimal),
+        ],
+    );
+    let mut bytes = Vec::new();
+    doc.save_to(&mut bytes).unwrap();
+
+    let details = details::pdf(&bytes).unwrap();
+    let info = section(&details, "Document Information");
+    assert_eq!(value(info, "Author"), "Private author");
+    assert_eq!(value(info, "Title"), "Lease ✓");
+    assert_eq!(value(info, "Created"), "2024-03-05 14:22:33 +01:00");
+    let other = section(&details, "Other Embedded Data");
+    assert_eq!(value(other, "Document ID"), "abcd");
+    assert!(other.fields.iter().any(|f| f.label == "XMP metadata"));
+    assert!(other.fields.iter().any(|f| f.label == "Application private data"));
+
+    let cleaned = pdf_clean::clean(&bytes).unwrap();
+    assert!(details::pdf(&cleaned).unwrap().is_empty());
+}

@@ -18,10 +18,10 @@ Privacy Dropzone is a small native Linux app that removes GPS coordinates, camer
 
 ## Features
 
-- **Lossless image stripping.** Keeps only what JPEG, PNG and WebP need to display the image (pixels, colour profile, transparency, animation) and removes everything else: EXIF, XMP, IPTC, C2PA content credentials, comments, thumbnails and vendor data. Pixels are not re-encoded.
+- **Lossless image stripping.** Keeps only what JPEG, PNG and WebP need to display the image (pixels, colour profile, transparency, animation) and removes everything else: EXIF, XMP, IPTC, C2PA content credentials, comments, thumbnails and vendor data. Pixels are not re-encoded. The rotation tag is kept so photos stay upright, and Ultra HDR photos keep only their main picture.
 - **PDF scrubbing.** Removes the document info dictionary, XMP metadata, document ID and editor private data, then saves with object-stream compression.
-- **Shows what it finds.** Each queued file is labelled with what it contains: GPS location, EXIF tag count, camera make and model, PDF metadata.
-- **Convert and compress.** Convert images to JPG or WebP with a quality slider, and optionally shrink them to a maximum size.
+- **Shows what it finds.** Each queued file is labelled with what it contains, such as GPS location or PDF metadata. Click a file to see everything in it: coordinates, dates, camera and serial numbers, authors, XMP and more.
+- **Convert and compress.** Switch on Convert images and Clean also converts images to JPG or WebP, with a quality slider and an optional maximum size.
 - **Merge PDFs** into one `merged_clean.pdf`, in the order you choose.
 - **Never touches originals.** Cleaned copies are saved as `photo_clean.jpg`, `photo_clean_1.jpg` and so on. Files are written to a temporary file and renamed into place, so an interrupted run never leaves a half-written file.
 - **File manager actions** for Dolphin, Nautilus, Nemo and Thunar, installed per user from the app with no root access.

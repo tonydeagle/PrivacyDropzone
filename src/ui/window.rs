@@ -18,7 +18,7 @@ use lopdf::Document;
 
 use crate::{
     processor::{self, MetadataSummary, Options},
-    ui::settings,
+    ui::{metadata, settings},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +59,15 @@ impl FileKind {
 
     fn is_image(self) -> bool {
         !self.is_pdf()
+    }
+
+    fn image_format(self) -> Option<ImageFormat> {
+        match self {
+            Self::Jpg => Some(ImageFormat::Jpeg),
+            Self::Png => Some(ImageFormat::Png),
+            Self::Webp => Some(ImageFormat::WebP),
+            Self::Pdf => None,
+        }
     }
 }
 
@@ -936,6 +945,16 @@ impl DropzoneWindow {
             .max_dim_spin
             .connect_value_changed(move |_| this_max_value.sync_chrome());
 
+        let this_row = self.clone();
+        self.inner.list_box.connect_row_activated(move |_, row| {
+            let id = usize::try_from(row.index())
+                .ok()
+                .and_then(|idx| this_row.inner.queue.borrow().items.get(idx).map(|i| i.id));
+            if let Some(id) = id {
+                this_row.show_metadata(id);
+            }
+        });
+
         let this_clean = self.clone();
         self.inner.clean_all_btn.connect_clicked(move |_| {
             this_clean.run_clean_all();
@@ -1223,6 +1242,18 @@ impl DropzoneWindow {
         info_col.append(&pills);
         outer.append(&info_col);
 
+        let info_btn = gtk4::Button::builder()
+            .icon_name("view-reveal-symbolic")
+            .valign(gtk4::Align::Center)
+            .tooltip_text("Show metadata")
+            .build();
+        info_btn.add_css_class("flat");
+        info_btn.add_css_class("circular");
+        let id = item.id;
+        let this_info = self.clone();
+        info_btn.connect_clicked(move |_| this_info.show_metadata(id));
+        outer.append(&info_btn);
+
         // Up/down PDF reorder controls when 2+ PDFs are queued
         if let Some(pos) = pdf_pos {
             let reorder_box = gtk4::Box::builder()
@@ -1287,11 +1318,23 @@ impl DropzoneWindow {
         });
         outer.append(&remove_btn);
 
+        // Clicking the row opens its metadata, like the info button.
         gtk4::ListBoxRow::builder()
-            .activatable(false)
+            .activatable(true)
             .selectable(false)
+            .tooltip_text("Click to see the metadata in this file")
             .child(&outer)
             .build()
+    }
+
+    fn show_metadata(&self, id: u64) {
+        let queue = self.inner.queue.borrow();
+        let Some(item) = queue.items.iter().find(|item| item.id == id) else {
+            return;
+        };
+        let (path, format) = (item.path.clone(), item.kind.image_format());
+        drop(queue);
+        metadata::present_metadata_dialog(&self.inner.window, path, format);
     }
 
     /// Cleans every queued file. With image conversion switched on, images

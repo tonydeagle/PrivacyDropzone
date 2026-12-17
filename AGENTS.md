@@ -37,6 +37,7 @@ privacy-dropzone/
     ├── main.rs                 # CLI parsing; fast-path headless --quick-clean vs GTK4 launch
     ├── processor/
     │   ├── mod.rs              # File router, batch runner, atomic/safe output naming, MetadataSummary
+    │   ├── details.rs          # Readable metadata listing (sections of fields) for the details window
     │   ├── image_clean.rs      # Lossless EXIF/XMP/IPTC strip, metadata inspector, convert/resize
     │   └── pdf_clean.rs        # PDF info/XMP strip, multi-PDF merge, save_modern()
     ├── integrations/
@@ -44,5 +45,6 @@ privacy-dropzone/
     │   └── desktop.rs          # User-level XDG .desktop + Dolphin/Nautilus/Nemo/Thunar actions
     └── ui/
         ├── mod.rs              # adw::Application with ApplicationFlags::HANDLES_OPEN
+        ├── metadata.rs         # Metadata details window opened from a queued file
         ├── window.rs           # Compact 460x540 Dropzone window + gtk4::DropTarget (gdk::FileList)
         └── settings.rs         # Integrations dialog (one-click install/uninstall)

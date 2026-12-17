@@ -21,7 +21,7 @@
     <ul>
       <li>Lossless removal of EXIF, XMP, IPTC, C2PA and all other non-image data from JPEG, PNG and WebP, without re-encoding pixels</li>
       <li>PDF document info and XMP metadata scrubbing</li>
-      <li>Shows GPS, camera and date details found in each file before cleaning</li>
+      <li>Shows everything found in each file before cleaning: GPS coordinates, camera and serial numbers, dates, authors and more</li>
       <li>Optional conversion to JPG or WebP and resizing to a maximum size</li>
       <li>Merge several PDFs into one cleaned file</li>
       <li>Originals are never changed: cleaned copies are saved next to them</li>
@@ -46,6 +46,10 @@
     <screenshot>
       <caption>Review the metadata found in each file</caption>
       <image>https://raw.githubusercontent.com/tonydeagle/PrivacyDropzone/main/docs/screenshots/queue.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>See everything a file contains before you clean it</caption>
+      <image>https://raw.githubusercontent.com/tonydeagle/PrivacyDropzone/main/docs/screenshots/details.png</image>
     </screenshot>
     <screenshot>
       <caption>Cleaned copies are saved next to the originals</caption>
@@ -74,6 +78,18 @@
   </supports>
 
   <releases>
+    <release version="1.1.0" date="2026-12-17">
+      <description>
+        <p>See what is in each file, and a simpler window.</p>
+        <ul>
+          <li>Click a file, or its eye button, to see all the metadata it contains: location, dates, camera and serial numbers, authors, XMP, comments and more</li>
+          <li>Photos taken with the phone turned stay upright after cleaning or converting</li>
+          <li>Ultra HDR photos from recent Pixel and other Android phones can now be cleaned; only the main picture is kept</li>
+          <li>One Clean button: switch on Convert images to also convert to JPG or WebP</li>
+          <li>The bottom panel is hidden until files are added, and Merge appears only when two or more PDFs are queued</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.0.3" date="2026-12-08">
       <description>
         <p>More thorough cleaning.</p>

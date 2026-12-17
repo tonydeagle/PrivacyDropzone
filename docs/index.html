@@ -152,15 +152,15 @@
 
 <header class="wrap hero">
   <div>
-    <span class="eyebrow">100% offline · v1.0.0</span>
+    <span class="eyebrow">100% offline · v1.1.0</span>
     <h1>Drop a file in.<br>Get it back without the metadata.</h1>
     <p class="lede">Privacy Dropzone is a small native Linux app that removes GPS coordinates, camera details, timestamps and document authorship from photos and PDFs. It runs locally and has no networking code.</p>
     <div class="cta">
-      <a class="btn primary" href="https://github.com/tonydeagle/PrivacyDropzone/releases/tag/v1.0.0">Get v1.0.0</a>
+      <a class="btn primary" href="https://github.com/tonydeagle/PrivacyDropzone/releases/tag/v1.1.0">Get v1.1.0</a>
       <a class="btn" href="https://github.com/tonydeagle/PrivacyDropzone">View source</a>
     </div>
   </div>
-  <img class="shot" src="screenshots/queue.png" width="920" height="1080" alt="Privacy Dropzone window with five queued files. Two JPEGs are flagged 'GPS Found' with 8 EXIF tags, a PNG has 4 EXIF tags, and two PDFs are flagged 'PDF Metadata'.">
+  <img class="shot" src="screenshots/queue.png" width="920" height="1080" alt="Privacy Dropzone window with five queued files. Two JPEGs are flagged 'GPS Found' with 16 and 12 EXIF tags, a PNG has 4 EXIF tags, and two PDFs are flagged 'PDF Metadata'.">
 </header>
 
 <section id="features">
@@ -171,7 +171,7 @@
       <div class="card">
         <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><path d="M4 4l16 16"/></svg></div>
         <h3>Lossless image stripping</h3>
-        <p>Keeps only what JPEG, PNG and WebP need to display the image, and removes everything else: EXIF, XMP, IPTC, C2PA content credentials, comments and thumbnails. The pixels are not re-encoded.</p>
+        <p>Keeps only what JPEG, PNG and WebP need to display the image, and removes everything else: EXIF, XMP, IPTC, C2PA content credentials, comments and thumbnails. The pixels are not re-encoded, photos stay upright, and Ultra HDR photos keep their main picture.</p>
       </div>
       <div class="card">
         <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg></div>
@@ -181,12 +181,12 @@
       <div class="card">
         <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg></div>
         <h3>Shows what it finds</h3>
-        <p>Before you clean anything, each queued file is labelled with what it contains, such as GPS location, EXIF tag count, camera make and model, or PDF metadata.</p>
+        <p>Before you clean anything, each queued file is labelled with what it contains, such as GPS location or PDF metadata. Click a file to see everything in it.</p>
       </div>
       <div class="card">
         <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 15l5-5 4 4 3-3 6 6"/></svg></div>
         <h3>Convert &amp; compress</h3>
-        <p>Convert images to JPG or WebP with a quality slider, and optionally shrink them to fit a maximum size in pixels.</p>
+        <p>Switch on Convert images and Clean also converts them to JPG or WebP, with a quality slider and an optional maximum size in pixels.</p>
       </div>
       <div class="card">
         <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3M16 3h3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-3M12 7v10M8 12h8"/></svg></div>
@@ -212,14 +212,31 @@
         <figcaption><h3><span class="num">1</span>Drop</h3><p>Drag JPEG, PNG, WebP or PDF files onto the window, use Choose Files, or open them from your file manager.</p></figcaption>
       </figure>
       <figure class="step">
-        <img class="shot" src="screenshots/queue.png" width="920" height="1080" loading="lazy" alt="Five queued files labelled with the metadata found in each, with Clean All (5) and Merge 2 PDFs buttons.">
-        <figcaption><h3><span class="num">2</span>Review</h3><p>Each file is labelled with what was found in it. If you queue two or more PDFs, arrows appear for setting the merge order.</p></figcaption>
+        <img class="shot" src="screenshots/queue.png" width="920" height="1080" loading="lazy" alt="Five queued files labelled with the metadata found in each, each with an eye button, above a Convert images switch and Clean 5 Files and Merge 2 PDFs buttons.">
+        <figcaption><h3><span class="num">2</span>Review</h3><p>Each file is labelled with what was found in it; click one to see everything. If you queue two or more PDFs, arrows appear for setting the merge order.</p></figcaption>
       </figure>
       <figure class="step">
         <img class="shot" src="screenshots/cleaned.png" width="920" height="1080" loading="lazy" alt="After cleaning, the queue is empty and a notification reads 'Cleaned 5 files' with an Open Folder button.">
         <figcaption><h3><span class="num">3</span>Clean</h3><p>Cleaned files leave the queue, and a notification with an Open Folder button takes you straight to the results.</p></figcaption>
       </figure>
     </div>
+  </div>
+</section>
+
+<section id="details">
+  <div class="wrap split">
+    <div>
+      <h2>See exactly what is inside</h2>
+      <p class="section-lede">Click any queued file, or its eye button, to see every piece of metadata it carries, in plain language. Everything listed is removed when you clean.</p>
+      <ul class="checks">
+        <li><strong>Location</strong>: GPS coordinates and altitude.</li>
+        <li><strong>Date and time</strong> the photo was taken or the document was created and modified.</li>
+        <li><strong>Camera and software</strong>, including camera and lens serial numbers.</li>
+        <li><strong>People</strong>: authors, artists, copyright and camera owner.</li>
+        <li><strong>Everything else</strong>: XMP properties, PNG text, comments, thumbnails, C2PA content credentials and HDR gain maps.</li>
+      </ul>
+    </div>
+    <img class="shot" src="screenshots/details.png" width="880" height="1120" loading="lazy" alt="The metadata window for IMG_2041.jpg, listing GPS coordinates and altitude under Location, the date it was taken, and the camera make under Camera and Software.">
   </div>
 </section>
 
@@ -320,7 +337,7 @@
 
 <footer>
   <div class="wrap">
-    <span>Privacy Dropzone v1.0.3. Native Rust, GTK4 and libadwaita. MIT OR Apache-2.0. Built largely with AI coding agents under the author's direction (<a href="https://github.com/tonydeagle/PrivacyDropzone#how-this-app-was-made">how this app was made</a>).</span>
+    <span>Privacy Dropzone v1.1.0. Native Rust, GTK4 and libadwaita. MIT OR Apache-2.0. Built largely with AI coding agents under the author's direction (<a href="https://github.com/tonydeagle/PrivacyDropzone#how-this-app-was-made">how this app was made</a>).</span>
     <a href="https://github.com/tonydeagle/PrivacyDropzone">github.com/tonydeagle/PrivacyDropzone</a>
   </div>
 </footer>
