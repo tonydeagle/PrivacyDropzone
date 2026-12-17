@@ -671,3 +671,48 @@ fn convert_applies_orientation_to_pixels() {
         }
     }
 }
+
+/// An Ultra HDR JPEG as phones save it: the primary image with Exif, gain
+/// map XMP and an MPF index, followed by a gain map JPEG with its own
+/// metadata.
+fn ultra_hdr_jpeg(primary: &[u8]) -> Vec<u8> {
+    let mut jpeg = Jpeg::from_bytes(primary.to_vec().into()).unwrap();
+    jpeg.set_exif(Some(exif_with_orientation(1).into()));
+    for (marker, contents) in [
+        (0xe2, &b"MPF\0MM\0\x2a\0\0\0\x08 index"[..]),
+        (
+            0xe1,
+            b"http://ns.adobe.com/xap/1.0/\0<x:xmpmeta hdrgm:Version=\"1.0\"/>",
+        ),
+    ] {
+        let at = jpeg.segments().len() - 4;
+        jpeg.segments_mut()
+            .insert(at, JpegSegment::new_with_contents(marker, contents.into()));
+    }
+    let mut bytes = jpeg.encoder().bytes().to_vec();
+    let gain_map = jpeg_with_segments(
+        &image_bytes(ImageFormat::Jpeg),
+        &[
+            (0xe1, b"http://ns.adobe.com/xap/1.0/\0<hdrgm:GainMapMax/>"),
+            (0xfe, b"private comment in gain map"),
+        ],
+    );
+    bytes.extend_from_slice(&gain_map);
+    bytes
+}
+
+#[test]
+fn ultra_hdr_jpeg_keeps_only_the_primary_image() {
+    let primary = image_bytes(ImageFormat::Jpeg);
+    let input = ultra_hdr_jpeg(&primary);
+    assert!(image_clean::inspect(&input).unwrap().gps);
+    let output = image_clean::strip(input.clone(), ImageFormat::Jpeg).unwrap();
+    assert_eq!(output, primary);
+    let soi_count = output.windows(3).filter(|w| w == b"\xff\xd8\xff").count();
+    assert_eq!(soi_count, 1, "gain map image must be removed");
+    image::load_from_memory(&output).unwrap();
+
+    // Converting decodes only the primary image, so it works too.
+    let converted = image_clean::convert(&input, ImageFormat::WebP, None).unwrap();
+    image::load_from_memory(&converted).unwrap();
+}

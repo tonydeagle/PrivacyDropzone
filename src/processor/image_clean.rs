@@ -118,7 +118,8 @@ fn keep_webp_chunk(id: &[u8; 4]) -> bool {
 }
 
 // img-parts preserves everything from the first scan through EOF as one blob.
-// Walk the later scan boundaries to remove inter-scan metadata and any trailer.
+// Walk the later scan boundaries to remove inter-scan metadata and anything
+// after the end of the image: trailers and appended images such as gain maps.
 fn clean_scans(bytes: &[u8], mut pos: usize, output: &mut Vec<u8>) -> Result<()> {
     let invalid = Error::Invalid("truncated JPEG scan");
     let mut start = pos;
@@ -168,13 +169,11 @@ pub fn strip(input: Vec<u8>, format: ImageFormat) -> Result<Vec<u8>> {
             if jpeg.dimensions().is_none() || jpeg.segment_by_marker(0xda).is_none() {
                 return Err(Error::Invalid("missing JPEG frame or scan"));
             }
-            if jpeg
-                .segments()
-                .iter()
-                .any(|s| s.marker() == 0xe2 && s.contents().starts_with(b"MPF\0"))
-            {
-                return Err(Error::Invalid("multi-picture JPEG is unsupported"));
-            }
+            // Multi-picture files (Ultra HDR photos with a gain map, MPO
+            // stereo pairs) keep only their primary image: the MPF index
+            // and gain map XMP fail the allowlist, and `clean_scans` stops
+            // at the primary image's EOI, dropping the images after it along
+            // with their metadata.
             jpeg.segments_mut()
                 .retain(|s| keep_jpeg_segment(s.marker(), s.contents()));
             for segment in jpeg.segments_mut() {
