@@ -268,7 +268,8 @@ fn convert_jpeg_with_quality(
 ) -> Result<PathBuf, String> {
     let input = processor::read_input(path).map_err(|e| e.to_string())?;
     let mode = input.metadata.mode();
-    let mut img = image::load_from_memory(&input.bytes).map_err(|e| e.to_string())?;
+    let mut img =
+        processor::image_clean::decode_upright(&input.bytes).map_err(|e| e.to_string())?;
     if let Some(limit) = max_dimension {
         if limit == 0 {
             return Err("maximum dimension must be positive".into());

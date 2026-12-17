@@ -1,9 +1,9 @@
 use std::io::Cursor;
 
-use exif::{Context, In, Reader, Tag};
-use image::{DynamicImage, ImageFormat, imageops::FilterType};
+use exif::{Context, Field, In, Reader, Tag, Value, experimental::Writer};
+use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, imageops::FilterType};
 use img_parts::{
-    Bytes,
+    Bytes, ImageEXIF,
     jpeg::{Jpeg, JpegSegment},
     png::Png,
     riff::RiffContent,
@@ -27,8 +27,37 @@ pub fn inspect(input: &[u8]) -> Result<MetadataSummary> {
         make: field(Tag::Make),
         model: field(Tag::Model),
         date_time: field(Tag::DateTimeOriginal).or_else(|| field(Tag::DateTime)),
-        tag_count: exif.fields().count(),
+        // Orientation is kept by `strip` so photos stay upright; it says
+        // nothing about the photographer, so it is not counted as metadata.
+        tag_count: exif.fields().filter(|f| f.tag != Tag::Orientation).count(),
     })
+}
+
+/// The Exif orientation (2-8) of a photo that viewers must rotate or flip to
+/// display upright, or `None` when it displays as stored.
+fn orientation(input: &[u8]) -> Option<u16> {
+    let exif = Reader::new()
+        .read_from_container(&mut Cursor::new(input))
+        .ok()?;
+    let value = exif
+        .get_field(Tag::Orientation, In::PRIMARY)?
+        .value
+        .get_uint(0)?;
+    u16::try_from(value).ok().filter(|v| (2..=8).contains(v))
+}
+
+/// A minimal Exif block holding only the orientation tag.
+fn orientation_exif(orientation: u16) -> Result<Bytes> {
+    let field = Field {
+        tag: Tag::Orientation,
+        ifd_num: In::PRIMARY,
+        value: Value::Short(vec![orientation]),
+    };
+    let mut writer = Writer::new();
+    writer.push_field(&field);
+    let mut tiff = Cursor::new(Vec::new());
+    writer.write(&mut tiff, false)?;
+    Ok(tiff.into_inner().into())
 }
 
 /// Application segments (APP0-APP15) and comments carry metadata such as
@@ -128,7 +157,10 @@ fn clean_scans(bytes: &[u8], mut pos: usize, output: &mut Vec<u8>) -> Result<()>
     Err(invalid)
 }
 
+/// Removes all metadata except the orientation, which photos taken with the
+/// camera turned need to display upright. Pixels are not re-encoded.
 pub fn strip(input: Vec<u8>, format: ImageFormat) -> Result<Vec<u8>> {
+    let kept_exif = orientation(&input).map(orientation_exif).transpose()?;
     let bytes = Bytes::from(input);
     match format {
         ImageFormat::Jpeg => {
@@ -152,6 +184,9 @@ pub fn strip(input: Vec<u8>, format: ImageFormat) -> Result<Vec<u8>> {
                     *segment = JpegSegment::new_with_contents(0xe0, header.into());
                 }
             }
+            if kept_exif.is_some() {
+                jpeg.set_exif(kept_exif);
+            }
             let scan = 2 + jpeg.segments().iter().map(|s| s.len()).sum::<usize>();
             let encoded = jpeg.encoder().bytes();
             let mut output = encoded[..scan].to_vec();
@@ -167,6 +202,9 @@ pub fn strip(input: Vec<u8>, format: ImageFormat) -> Result<Vec<u8>> {
                 return Err(Error::Invalid("incomplete PNG"));
             }
             png.chunks_mut().retain(|c| keep_png_chunk(&c.kind()));
+            if kept_exif.is_some() {
+                png.set_exif(kept_exif);
+            }
             Ok(png.encoder().bytes().to_vec())
         }
         ImageFormat::WebP => {
@@ -190,14 +228,30 @@ pub fn strip(input: Vec<u8>, format: ImageFormat) -> Result<Vec<u8>> {
                 header[0] &= !0x0c; // EXIF and XMP presence bits
                 *data = header.into();
             }
+            if kept_exif.is_some() {
+                webp.set_exif(kept_exif);
+            }
             Ok(webp.encoder().bytes().to_vec())
         }
         _ => Err(Error::Invalid("supported images are JPEG, PNG and WebP")),
     }
 }
 
+/// Decodes the image and turns it upright. Re-encoded output carries no
+/// Exif, so an orientation tag would otherwise be lost and the photo shown
+/// sideways.
+pub fn decode_upright(input: &[u8]) -> Result<DynamicImage> {
+    let mut decoder = ImageReader::new(Cursor::new(input))
+        .with_guessed_format()?
+        .into_decoder()?;
+    let orientation = decoder.orientation()?;
+    let mut image = DynamicImage::from_decoder(decoder)?;
+    image.apply_orientation(orientation);
+    Ok(image)
+}
+
 pub fn convert(input: &[u8], format: ImageFormat, limit: Option<u32>) -> Result<Vec<u8>> {
-    let mut image = image::load_from_memory(input)?;
+    let mut image = decode_upright(input)?;
     if let Some(limit) = limit {
         if limit == 0 {
             return Err(Error::Invalid("maximum dimension must be positive"));

@@ -559,3 +559,115 @@ fn webp_drops_c2pa_and_unknown_chunks() {
     let output = image_clean::strip(webp.encoder().bytes().to_vec(), ImageFormat::WebP).unwrap();
     assert_eq!(output, original);
 }
+
+/// Exif with a GPS position and the given orientation, as a raw TIFF blob.
+fn exif_with_orientation(orientation: u16) -> Vec<u8> {
+    let fields = [
+        (Tag::Orientation, Value::Short(vec![orientation])),
+        (Tag::GPSLatitudeRef, Value::Ascii(vec![b"N".to_vec()])),
+        (Tag::Make, Value::Ascii(vec![b"Example camera".to_vec()])),
+    ]
+    .map(|(tag, value)| Field {
+        tag,
+        ifd_num: In::PRIMARY,
+        value,
+    });
+    let mut writer = Writer::new();
+    for field in &fields {
+        writer.push_field(field);
+    }
+    let mut tiff = Cursor::new(Vec::new());
+    writer.write(&mut tiff, false).unwrap();
+    tiff.into_inner()
+}
+
+fn with_exif(format: ImageFormat, exif: Vec<u8>) -> Vec<u8> {
+    let original = image_bytes(format);
+    match format {
+        ImageFormat::Jpeg => {
+            let mut jpeg = Jpeg::from_bytes(original.into()).unwrap();
+            jpeg.set_exif(Some(exif.into()));
+            jpeg.encoder().bytes().to_vec()
+        }
+        ImageFormat::Png => {
+            let mut png = Png::from_bytes(original.into()).unwrap();
+            png.set_exif(Some(exif.into()));
+            png.encoder().bytes().to_vec()
+        }
+        ImageFormat::WebP => {
+            let mut webp = WebP::from_bytes(original.into()).unwrap();
+            webp.set_exif(Some(exif.into()));
+            webp.encoder().bytes().to_vec()
+        }
+        _ => unreachable!(),
+    }
+}
+
+/// Orientation as an image viewer would read it.
+fn decoded_orientation(bytes: &[u8]) -> image::metadata::Orientation {
+    use image::ImageDecoder;
+    let mut decoder = image::ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .unwrap()
+        .into_decoder()
+        .unwrap();
+    decoder.orientation().unwrap()
+}
+
+#[test]
+fn strip_keeps_only_the_orientation_tag() {
+    for format in [ImageFormat::Jpeg, ImageFormat::Png, ImageFormat::WebP] {
+        let input = with_exif(format, exif_with_orientation(6));
+        let before = image_clean::inspect(&input).unwrap();
+        assert!(before.gps, "{format:?}");
+        assert_eq!(
+            before.tag_count, 2,
+            "{format:?}: orientation is not counted"
+        );
+        let output = image_clean::strip(input, format).unwrap();
+        assert_eq!(
+            decoded_orientation(&output),
+            image::metadata::Orientation::Rotate90,
+            "{format:?}"
+        );
+        let after = exif::Reader::new()
+            .read_from_container(&mut Cursor::new(&output))
+            .unwrap();
+        let tags: Vec<_> = after.fields().map(|f| f.tag).collect();
+        assert_eq!(tags, [Tag::Orientation], "{format:?}");
+        let summary = image_clean::inspect(&output).unwrap();
+        assert!(!summary.gps && summary.make.is_none(), "{format:?}");
+        assert_eq!(summary.tag_count, 0, "{format:?}");
+        image::load_from_memory(&output).unwrap();
+    }
+}
+
+#[test]
+fn strip_drops_exif_entirely_when_orientation_is_normal() {
+    let original = image_bytes(ImageFormat::Jpeg);
+    let input = with_exif(ImageFormat::Jpeg, exif_with_orientation(1));
+    assert_eq!(
+        image_clean::strip(input, ImageFormat::Jpeg).unwrap(),
+        original
+    );
+}
+
+#[test]
+fn convert_applies_orientation_to_pixels() {
+    for format in [ImageFormat::Jpeg, ImageFormat::Png, ImageFormat::WebP] {
+        let input = with_exif(format, exif_with_orientation(6));
+        for target in [ImageFormat::Jpeg, ImageFormat::WebP] {
+            let output = image_clean::convert(&input, target, None).unwrap();
+            let image = image::load_from_memory(&output).unwrap();
+            assert_eq!(
+                (image.width(), image.height()),
+                (12, 18),
+                "{format:?}->{target:?}"
+            );
+            assert_eq!(
+                decoded_orientation(&output),
+                image::metadata::Orientation::NoTransforms
+            );
+        }
+    }
+}
