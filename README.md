@@ -14,14 +14,16 @@
   <img src="docs/screenshots/queue.png" width="420" alt="The Privacy Dropzone window with queued files and the metadata found in each">
 </p>
 
-Privacy Dropzone is a small native Linux app that removes GPS coordinates, camera details, timestamps and document authorship from photos and PDFs. It is a single Rust binary built with GTK4 and libadwaita. It runs entirely on your computer and contains no networking code.
+Privacy Dropzone is a small native Linux app that removes GPS coordinates, camera details, timestamps and document authorship from photos, videos and PDFs. It is a single Rust binary built with GTK4 and libadwaita. It runs entirely on your computer and contains no networking code.
 
 ## Features
 
 - **Lossless image stripping.** Keeps only what JPEG, PNG and WebP need to display the image (pixels, colour profile, transparency, animation) and removes everything else: EXIF, XMP, IPTC, C2PA content credentials, comments, thumbnails and vendor data. Pixels are not re-encoded. The rotation tag is kept so photos stay upright, and Ultra HDR photos keep only their main picture.
+- **HEIC photos.** Keeps the main picture, its transparency and its standard HDR version, and removes everything else: Exif, XMP, thumbnails, depth maps, portrait masks, Apple's older HDR gain map, motion photo clips and any additional pictures in the file.
+- **MP4 and MOV videos.** Removes location, dates, device details and vendor data, plus whole data tracks such as GoPro telemetry, timecode and iPhone face-detection data. Subtitles stay, unless they are a drone's GPS log. Picture and sound are copied bit for bit, and videos are never loaded into memory whole.
 - **PDF scrubbing.** Removes the document info dictionary, XMP metadata, document ID and editor private data, then saves with object-stream compression.
 - **Shows what it finds.** Each queued file is labelled with what it contains, such as GPS location or PDF metadata. Click a file to see everything in it: coordinates, dates, camera and serial numbers, authors, XMP and more.
-- **Convert and compress.** Switch on Convert images and Clean also converts images to JPG or WebP, with a quality slider and an optional maximum size.
+- **Convert and compress.** Switch on Convert images and Clean also converts JPEG, PNG and WebP images to JPG or WebP, with a quality slider and an optional maximum size.
 - **Merge PDFs** into one `merged_clean.pdf`, in the order you choose.
 - **Never touches originals.** Cleaned copies are saved as `photo_clean.jpg`, `photo_clean_1.jpg` and so on. Files are written to a temporary file and renamed into place, so an interrupted run never leaves a half-written file.
 - **File manager actions** for Dolphin, Nautilus, Nemo and Thunar, installed per user from the app with no root access.
@@ -75,12 +77,20 @@ sudo install -Dm644 data/$id.metainfo.xml /usr/local/share/metainfo/$id.metainfo
 sudo install -Dm644 data/icons/$id.svg /usr/local/share/icons/hicolor/scalable/apps/$id.svg
 ```
 
+## Limits
+
+- HEIC photos and videos can be cleaned but not converted.
+- Data that an encoder writes inside the compressed picture itself is not changed. Some cameras put settings there, and removing it would mean rewriting the video.
+- Cleaning an iPhone photo or video breaks its Live Photo pairing, which relies on a shared ID.
+- 360° videos may lose the tag that makes players show them as 360°.
+- Fragmented (streaming-style) videos that carry a separate data track are refused rather than partly cleaned.
+
 ## Command line
 
 Every feature also works from the terminal. Put `--` before file names so names starting with `-` are treated as files.
 
 ```sh
-# Show what metadata an image contains
+# Show what metadata an image or video contains
 privacy-dropzone --inspect -- beach_trip.jpg
 
 # Clean without opening the window (shows a desktop notification)
@@ -99,9 +109,9 @@ privacy-dropzone -- photo.jpg scan.pdf
 | Option | Description |
 | --- | --- |
 | `--quick-clean` | Clean files without opening the window, then show a desktop notification. |
-| `--inspect` | Print an EXIF summary for each image. |
+| `--inspect` | Print a metadata summary for each image or video. |
 | `--merge` | Merge PDFs in argument order into `merged_clean.pdf`. |
-| `--format jpg\|webp` | Convert images while cleaning. |
+| `--format jpg\|webp` | Convert JPEG, PNG and WebP images while cleaning. |
 | `--max-dimension N` | Shrink images to fit inside an N×N square. Smaller images are not enlarged. |
 | `--output-dir DIR` | Save output files in this existing folder. |
 | `--overwrite` | Replace the output file instead of making a numbered copy. When cleaning without converting, this replaces the original atomically. Off by default. |

@@ -1,5 +1,6 @@
 pub mod details;
 pub mod image_clean;
+pub mod isobmff;
 pub mod pdf_clean;
 
 use std::{
@@ -7,7 +8,7 @@ use std::{
     collections::HashSet,
     ffi::{OsStr, OsString},
     fs::{self, File, Metadata, OpenOptions, Permissions},
-    io::{self, Read, Write},
+    io::{self, Read, Seek, Write},
     os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
@@ -64,18 +65,14 @@ impl Input {
     fn mode(&self) -> u32 {
         self.metadata.mode() & 0o777
     }
-
-    fn id(&self) -> FileId {
-        file_id(&self.metadata)
-    }
 }
 
-/// Read a regular file. FIFOs, sockets and devices are refused instead of
+/// Open a regular file. FIFOs, sockets and devices are refused instead of
 /// blocking forever (FIFO) or reading without end (`/dev/zero`). Opening with
 /// `O_NONBLOCK` keeps `open(2)` on a FIFO from waiting for a writer; the flag
 /// has no effect on reads from regular files.
-pub fn read_input(path: &Path) -> io::Result<Input> {
-    let mut file = OpenOptions::new()
+fn open_regular(path: &Path) -> io::Result<(File, Metadata)> {
+    let file = OpenOptions::new()
         .read(true)
         .custom_flags(OFlags::NONBLOCK.bits() as i32)
         .open(path)?;
@@ -86,6 +83,16 @@ pub fn read_input(path: &Path) -> io::Result<Input> {
             "not a regular file",
         ));
     }
+    Ok((file, metadata))
+}
+
+pub fn read_input(path: &Path) -> io::Result<Input> {
+    let (file, metadata) = open_regular(path)?;
+    read_open(file, metadata)
+}
+
+fn read_open(mut file: File, metadata: Metadata) -> io::Result<Input> {
+    file.rewind()?;
     let mut bytes = Vec::with_capacity(usize::try_from(metadata.len()).unwrap_or(0));
     file.read_to_end(&mut bytes)?;
     Ok(Input { bytes, metadata })
@@ -93,6 +100,20 @@ pub fn read_input(path: &Path) -> io::Result<Input> {
 
 pub fn read_regular(path: &Path) -> io::Result<Vec<u8>> {
     read_input(path).map(|input| input.bytes)
+}
+
+/// Scans a HEIC/HEIF photo or MP4/MOV video without reading its media data.
+/// Returns `None` for any other file, whatever its name says.
+pub fn scan_media(path: &Path) -> Result<Option<isobmff::Scan>> {
+    isobmff::scan(&mut open_regular(path)?.0)
+}
+
+/// Summary of an image, or of a HEIC photo or video.
+pub fn inspect(path: &Path) -> Result<MetadataSummary> {
+    match scan_media(path)? {
+        Some(scan) => Ok(details::media_summary(&scan)),
+        None => image_clean::inspect(&read_regular(path)?),
+    }
 }
 
 type FileId = (u64, u64);
@@ -120,6 +141,7 @@ impl Temp {
                 std::process::id()
             ));
             match OpenOptions::new()
+                .read(true)
                 .write(true)
                 .create_new(true)
                 .mode(0o600)
@@ -185,7 +207,7 @@ fn publish(
     stem: &OsStr,
     ext: &OsStr,
     destination: Destination<'_>,
-    bytes: &[u8],
+    write: impl FnOnce(&mut File) -> Result<()>,
     mode: u32,
 ) -> Result<PathBuf> {
     let replaces_existing = || {
@@ -204,7 +226,7 @@ fn publish(
         ));
     }
     let (temp, mut file) = Temp::create(dir)?;
-    file.write_all(bytes)?;
+    write(&mut file)?;
     // Mirror the source's permission bits rather than widening or narrowing them.
     file.set_permissions(Permissions::from_mode(mode & 0o777))?;
     file.sync_all()?;
@@ -271,7 +293,14 @@ pub(crate) fn publish_beside(
     let stem = source
         .file_stem()
         .ok_or(Error::Invalid("missing filename"))?;
-    publish(dir, stem, ext, Destination::New, bytes, mode)
+    publish(
+        dir,
+        stem,
+        ext,
+        Destination::New,
+        |file| Ok(file.write_all(bytes)?),
+        mode,
+    )
 }
 
 /// Files a single batch must never replace: every input and every output it
@@ -291,6 +320,23 @@ impl Guard {
     }
 }
 
+/// A cleaned file: held in memory, or edits to make to a copy of the source.
+enum Output {
+    Bytes(Vec<u8>),
+    Edited(File, isobmff::Plan),
+}
+
+/// Other extensions that suit a file which would get `extension`.
+fn extension_aliases(extension: &str) -> &'static [&'static str] {
+    match extension {
+        "jpg" => &["jpeg"],
+        "heic" => &["heif", "hif"],
+        "mp4" => &["m4v", "mov", "3gp"],
+        "mov" => &["qt", "mp4", "m4v"],
+        _ => &[],
+    }
+}
+
 fn clean_guarded(path: &Path, options: &Options, guard: &Guard) -> Result<PathBuf> {
     // In-place replacement must hit the real file, not a symlink pointing at it;
     // replacing the link would leave the metadata-laden original untouched.
@@ -301,31 +347,43 @@ fn clean_guarded(path: &Path, options: &Options, guard: &Guard) -> Result<PathBu
     } else {
         path
     };
-    let input = read_input(path)?;
-    let (mode, own_id) = (input.mode(), input.id());
-    let input = input.bytes;
+    let (mut source, metadata) = open_regular(path)?;
+    let (mode, own_id) = (metadata.mode() & 0o777, file_id(&metadata));
     let transforms = options.format.is_some() || options.max_dimension.is_some();
-    let (output, extension, keep_extension) = if input.starts_with(b"%PDF-") {
+    let (output, extension, keep_extension) = if let Some(scan) = isobmff::scan(&mut source)? {
         if transforms {
-            return Err(Error::Invalid("image transformations require an image"));
+            return Err(Error::Invalid(
+                "HEIC photos and videos can be cleaned but not converted",
+            ));
         }
-        (pdf_clean::clean(&input)?, "pdf", true)
+        (Output::Edited(source, scan.plan), scan.extension, true)
     } else {
-        let source = image::guess_format(&input)?;
-        let target = options.format.unwrap_or(source);
-        let bytes = if transforms {
-            image_clean::convert(&input, target, options.max_dimension)?
+        let input = read_open(source, metadata)?.bytes;
+        if input.starts_with(b"%PDF-") {
+            if transforms {
+                return Err(Error::Invalid("image transformations require an image"));
+            }
+            (Output::Bytes(pdf_clean::clean(&input)?), "pdf", true)
         } else {
-            image_clean::strip(input, source)?
-        };
-        (bytes, target.extensions_str()[0], source == target)
+            let source = image::guess_format(&input)?;
+            let target = options.format.unwrap_or(source);
+            let bytes = if transforms {
+                image_clean::convert(&input, target, options.max_dimension)?
+            } else {
+                image_clean::strip(input, source)?
+            };
+            let extension = target.extensions_str()[0];
+            (Output::Bytes(bytes), extension, source == target)
+        }
     };
     let ext = path
         .extension()
         .filter(|ext| {
             keep_extension
                 && (ext.eq_ignore_ascii_case(extension)
-                    || (extension == "jpg" && ext.eq_ignore_ascii_case("jpeg")))
+                    || extension_aliases(extension)
+                        .iter()
+                        .any(|alias| ext.eq_ignore_ascii_case(alias)))
         })
         .unwrap_or(OsStr::new(extension));
     let dir = options
@@ -352,7 +410,10 @@ fn clean_guarded(path: &Path, options: &Options, guard: &Guard) -> Result<PathBu
         path.file_stem().ok_or(Error::Invalid("missing filename"))?,
         ext,
         destination,
-        &output,
+        |file| match output {
+            Output::Bytes(bytes) => Ok(file.write_all(&bytes)?),
+            Output::Edited(mut source, plan) => plan.write(&mut source, file),
+        },
         mode,
     )?;
     if let Ok(m) = fs::symlink_metadata(&out) {
@@ -401,7 +462,7 @@ pub fn merge(paths: &[PathBuf], options: &Options) -> Result<PathBuf> {
         OsStr::new(stem),
         OsStr::new("pdf"),
         destination,
-        &bytes,
+        |file| Ok(file.write_all(&bytes)?),
         mode,
     )
 }

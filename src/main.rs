@@ -16,12 +16,12 @@ enum Format {
 }
 
 #[derive(Parser)]
-#[command(version, about = "Clean image and PDF metadata offline", group(ArgGroup::new("action").args(["quick_clean", "inspect", "merge"])))]
+#[command(version, about = "Clean image, video and PDF metadata offline", group(ArgGroup::new("action").args(["quick_clean", "inspect", "merge"])))]
 struct Cli {
     /// Clean files without opening the desktop window.
     #[arg(long, requires = "files")]
     quick_clean: bool,
-    /// Print an EXIF summary for each image.
+    /// Print a metadata summary for each image or video.
     #[arg(long, requires = "files")]
     inspect: bool,
     /// Merge PDFs in argument order into merged_clean.pdf.
@@ -33,7 +33,7 @@ struct Cli {
     /// Write outputs in this existing directory.
     #[arg(long, requires = "action", conflicts_with = "inspect")]
     output_dir: Option<PathBuf>,
-    /// Convert images while cleaning.
+    /// Convert JPEG, PNG and WebP images while cleaning.
     #[arg(long, value_enum, requires = "quick_clean")]
     format: Option<Format>,
     /// Fit images inside this square without enlarging them.
@@ -85,10 +85,7 @@ fn main() -> ExitCode {
         }
     } else if cli.inspect {
         for path in cli.files {
-            match processor::read_regular(&path)
-                .map_err(processor::Error::from)
-                .and_then(|b| processor::image_clean::inspect(&b))
-            {
+            match processor::inspect(&path) {
                 Ok(m) => println!(
                     "{}: {} tags, GPS {}, make {}, model {}, date/time {}",
                     path.display(),

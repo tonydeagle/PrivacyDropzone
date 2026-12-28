@@ -1,7 +1,7 @@
 # AGENTS.md — Privacy Dropzone (Pure-Native Linux v1.0)
 
 ## 1. Mission & Non-Negotiables
-Privacy Dropzone is a fast, minimal, 100% offline Linux desktop utility for stripping image/PDF metadata, converting/compressing images, and merging PDFs locally.
+Privacy Dropzone is a fast, minimal, 100% offline Linux desktop utility for stripping image/video/PDF metadata, converting/compressing images, and merging PDFs locally.
 
 **Strict Rules (Do Not Violate):**
 1. **Pure Native Rust + GTK4:** Single Rust binary built with `gtk4` and `libadwaita`. Zero Electron, zero Tauri, zero WebViews, zero JavaScript, and zero networking crates (`reqwest`, `ureq`, `hyper`, etc. are strictly banned).
@@ -39,6 +39,7 @@ privacy-dropzone/
     │   ├── mod.rs              # File router, batch runner, atomic/safe output naming, MetadataSummary
     │   ├── details.rs          # Readable metadata listing (sections of fields) for the details window
     │   ├── image_clean.rs      # Lossless EXIF/XMP/IPTC strip, metadata inspector, convert/resize
+    │   ├── isobmff.rs          # HEIC/HEIF and MP4/MOV: scan index boxes, blank metadata in place, verify the copy
     │   └── pdf_clean.rs        # PDF info/XMP strip, multi-PDF merge, save_modern()
     ├── integrations/
     │   ├── mod.rs              # Detect installed file managers (Dolphin, Nautilus, Nemo, Thunar)

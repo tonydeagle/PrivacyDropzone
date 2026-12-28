@@ -2,11 +2,11 @@
 Type=Application
 Name=Privacy Dropzone
 GenericName=Metadata Cleaner
-Comment=Strip metadata from photos and PDFs offline
+Comment=Strip metadata from photos, videos and PDFs offline
 Exec=privacy-dropzone -- %F
 Icon=io.github.tonydeagle.PrivacyDropzone
 Terminal=false
 StartupNotify=true
 Categories=Utility;GTK;
-Keywords=metadata;exif;gps;privacy;strip;clean;pdf;merge;webp;
-MimeType=image/jpeg;image/png;image/webp;application/pdf;
+Keywords=metadata;exif;gps;privacy;strip;clean;pdf;merge;webp;heic;video;mp4;
+MimeType=image/jpeg;image/png;image/webp;image/heic;image/heif;video/mp4;video/quicktime;video/x-m4v;application/pdf;
