@@ -866,3 +866,352 @@ fn pdf_details_show_document_information_xmp_and_ids() {
     let cleaned = pdf_clean::clean(&bytes).unwrap();
     assert!(details::pdf(&cleaned).unwrap().is_empty());
 }
+
+// ---- HEIC photos and MP4/MOV videos ----
+
+fn bx(kind: &[u8; 4], parts: &[&[u8]]) -> Vec<u8> {
+    let body = parts.concat();
+    let mut out = (body.len() as u32 + 8).to_be_bytes().to_vec();
+    out.extend_from_slice(kind);
+    out.extend(body);
+    out
+}
+
+fn be32(values: &[u32]) -> Vec<u8> {
+    values.iter().flat_map(|v| v.to_be_bytes()).collect()
+}
+
+/// A track with one chunk of `len` bytes at `offset`.
+fn track(id: u32, handler: &[u8; 4], format: &[u8; 4], offset: u32, len: u32, extra: &[u8]) -> Vec<u8> {
+    let mut entry = vec![0; 78];
+    entry[7] = 1;
+    entry[41] = 1; // frames per sample
+    entry[42] = 11;
+    entry[43..54].copy_from_slice(b"SecretCodec");
+    let stbl = bx(
+        b"stbl",
+        &[
+            &bx(b"stsd", &[&be32(&[0, 1]), &bx(format, &[&entry])]),
+            &bx(b"stsc", &[&be32(&[0, 1, 1, 1, 1])]),
+            &bx(b"stsz", &[&be32(&[0, 0, 1, len])]),
+            &bx(b"stco", &[&be32(&[0, 1, offset])]),
+        ],
+    );
+    let dinf = bx(b"dinf", &[&bx(b"dref", &[&be32(&[0, 1]), &bx(b"url ", &[&be32(&[1])])])]);
+    let hdlr = bx(b"hdlr", &[&be32(&[0, 0]), handler, &[0; 12], b"SecretCam\0"]);
+    bx(
+        b"trak",
+        &[
+            &bx(b"tkhd", &[&be32(&[0, 3_000_000_000, 3_000_000_001, id, 0, 100]), &[0; 60]]),
+            extra,
+            &bx(
+                b"mdia",
+                &[
+                    &bx(b"mdhd", &[&be32(&[0, 3_000_000_000, 0, 1000, 100, 0])]),
+                    &hdlr,
+                    &bx(b"minf", &[&dinf, &stbl]),
+                ],
+            ),
+        ],
+    )
+}
+
+const PICTURE: &[u8] = b"PICTURE-DATA";
+
+/// A video with its media first, then a picture track, a second track over
+/// `second`, location user data, and Apple style keys.
+fn video(handler: &[u8; 4], format: &[u8; 4], second: &[u8]) -> Vec<u8> {
+    let ftyp = bx(b"ftyp", &[b"qt  ", &[0; 4], b"qt  "]);
+    let start = ftyp.len() as u32 + 8;
+    let mdat = bx(b"mdat", &[PICTURE, second]);
+    let tref = bx(b"tref", &[&bx(b"tmcd", &[&be32(&[2])])]);
+    let picture = track(1, b"vide", b"hvc1", start, PICTURE.len() as u32, &tref);
+    let second_start = start + PICTURE.len() as u32;
+    let second = track(2, handler, format, second_start, second.len() as u32, &[]);
+    let place = b"+51.5000-000.1200+020.0/";
+    let udta = bx(
+        b"udta",
+        &[&bx(b"\xa9xyz", &[&[0, place.len() as u8, 0x15, 0xc7], place]), &[0; 4]],
+    );
+    let model = b"com.apple.quicktime.model";
+    let meta = bx(
+        b"meta",
+        &[
+            &bx(b"hdlr", &[&be32(&[0, 0]), b"mdta", &[0; 14]]),
+            &bx(b"keys", &[&be32(&[0, 1]), &bx(b"mdta", &[model])]),
+            &bx(
+                b"ilst",
+                &[&bx(&[0, 0, 0, 1], &[&bx(b"data", &[&be32(&[1, 0]), b"SecretPhone 9"])])],
+            ),
+        ],
+    );
+    let mvhd = bx(b"mvhd", &[&be32(&[0, 3_000_000_000, 3_000_000_000]), &[0; 88]]);
+    let moov = bx(b"moov", &[&mvhd, &picture, &second, &udta, &meta]);
+    [ftyp, mdat, moov].concat()
+}
+
+fn scan_bytes(bytes: &[u8]) -> Result<Option<isobmff::Scan>> {
+    isobmff::scan(&mut Cursor::new(bytes))
+}
+
+/// Cleans `bytes` as a file named `name`, returning the output's name and
+/// contents.
+fn clean_media(name: &str, bytes: &[u8]) -> Result<(String, Vec<u8>)> {
+    let dir = Scratch::new();
+    let input = dir.0.join(name);
+    fs::write(&input, bytes).unwrap();
+    let out = clean(&input, &Options::default())?;
+    assert_eq!(fs::read(&input).unwrap(), bytes, "original changed");
+    let name = out.file_name().unwrap().to_str().unwrap().to_string();
+    Ok((name, fs::read(&out).unwrap()))
+}
+
+fn has(bytes: &[u8], needle: &[u8]) -> bool {
+    bytes.windows(needle.len()).any(|w| w == needle)
+}
+
+#[test]
+fn video_loses_metadata_and_telemetry_but_no_media_byte_moves() {
+    let input = video(b"meta", b"gpmd", b"GPS-TELEMETRY");
+    let scan = scan_bytes(&input).unwrap().unwrap();
+    let summary = details::media_summary(&scan);
+    assert!(summary.gps);
+    assert_eq!(summary.model.as_deref(), Some("SecretPhone 9"));
+    let details = details::media(&scan);
+    let location = section(&details, "Location");
+    assert_eq!(value(location, "Coordinates"), "51.50000° N, 0.12000° W");
+    assert_eq!(value(location, "Altitude"), "20 m");
+    let dates = section(&details, "Date & Time");
+    assert_eq!(value(dates, "Recorded"), "1999-01-24 05:20:00 UTC");
+
+    let (name, output) = clean_media("IMG_1.MOV", &input).unwrap();
+    assert_eq!(name, "IMG_1_clean.MOV");
+    assert_eq!(output.len(), input.len());
+    for secret in [&b"Secret"[..], b"TELEMETRY", b"+51.5", b"gpmd", b"tmcd"] {
+        assert!(!has(&output, secret), "{}", String::from_utf8_lossy(secret));
+    }
+    let at = input.windows(PICTURE.len()).position(|w| w == PICTURE).unwrap();
+    assert_eq!(&output[at..at + PICTURE.len()], PICTURE);
+    assert!(scan_bytes(&output).unwrap().unwrap().found.is_empty());
+}
+
+#[test]
+fn subtitles_stay_unless_they_log_positions() {
+    let words = b"The GPS said turn left at latitude nothing";
+    let (_, output) = clean_media("a.mp4", &video(b"sbtl", b"tx3g", words)).unwrap();
+    assert!(has(&output, words));
+    for log in [&b"[latitude: 51.5] [longitude: -0.1]"[..], b"GPS (-0.12, 51.5, 20)"] {
+        let input = video(b"sbtl", b"tx3g", log);
+        assert!(scan_bytes(&input).unwrap().unwrap().found.gps_track);
+        let (_, output) = clean_media("a.mp4", &input).unwrap();
+        assert!(!has(&output, log));
+        assert!(has(&output, PICTURE));
+    }
+}
+
+#[test]
+fn video_edge_boxes_are_cut_or_blanked() {
+    let base = video(b"soun", b"mp4a", b"SOUND");
+    // Trailing vendor boxes and stray data are cut off.
+    let vendor = bx(b"uuid", &[&[7; 16], b"SecretVendor"]);
+    let input = [&base[..], &vendor, b"stray"].concat();
+    let (_, output) = clean_media("a.mov", &input).unwrap();
+    assert_eq!(output.len(), base.len());
+    assert!(has(&output, b"SOUND"));
+    // A box before the media keeps its size, so offsets hold.
+    let fragment = [&base[..], &vendor, &bx(b"mfra", &[])].concat();
+    let (_, output) = clean_media("a.mov", &fragment).unwrap();
+    assert_eq!(output.len(), fragment.len());
+    assert!(!has(&output, b"SecretVendor"));
+}
+
+#[test]
+fn unsafe_videos_are_refused() {
+    let telemetry = video(b"meta", b"gpmd", b"GPS");
+    let fragmented = [&telemetry[..], &bx(b"moof", &[])].concat();
+    assert!(clean_media("a.mp4", &fragmented).is_err());
+    assert!(clean_media("a.mp4", &bx(b"ftyp", &[b"isom", &[0; 4]])).is_err());
+    let external = [&b"url \0\0\0\0"[..], b"file:///home/me"].concat();
+    let external = [&(external.len() as u32 + 4).to_be_bytes()[..], &external].concat();
+    let dref = bx(b"dref", &[&be32(&[0, 1]), &external]);
+    let moov = |dref: &[u8]| {
+        let mut input = video(b"soun", b"mp4a", b"SOUND");
+        let old = bx(b"dref", &[&be32(&[0, 1]), &bx(b"url ", &[&be32(&[1])])]);
+        let at = input.windows(old.len()).position(|w| w == old).unwrap();
+        input.splice(at..at + old.len(), dref.iter().copied());
+        // Grow every enclosing box.
+        let grown = (dref.len() - old.len()) as u32;
+        for kind in [b"dinf", b"minf", b"mdia", b"trak", b"moov"] {
+            let k = input[..at].windows(4).rposition(|w| w == kind).unwrap() - 4;
+            let size = u32::from_be_bytes(input[k..k + 4].try_into().unwrap()) + grown;
+            input[k..k + 4].copy_from_slice(&size.to_be_bytes());
+        }
+        input
+    };
+    let error = clean_media("a.mov", &moov(&dref)).unwrap_err().to_string();
+    assert_eq!(error, "this video plays media from other files");
+}
+
+/// An `infe` entry.
+fn infe(id: u16, kind: &[u8; 4], tail: &[u8]) -> Vec<u8> {
+    bx(b"infe", &[&be32(&[0x0200_0000]), &id.to_be_bytes(), &[0; 2], kind, tail])
+}
+
+fn iref(kind: &[u8; 4], from: u16, to: &[u16]) -> Vec<u8> {
+    let to: Vec<u8> = to.iter().flat_map(|id| id.to_be_bytes()).collect();
+    let count = (to.len() as u16 / 2).to_be_bytes();
+    bx(kind, &[&from.to_be_bytes(), &count, &to])
+}
+
+/// A photo laid out like recent iPhone ones: a grid of tiles, an HDR version
+/// with its gain map, plus a thumbnail, a depth map, Exif and XMP.
+fn heic() -> Vec<u8> {
+    let exif = [&[0; 4][..], &exif_with_orientation(6)].concat();
+    let xmp = br#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:dc="urn:x" dc:creator="SecretAuthor"/></rdf:RDF></x:xmpmeta>"#;
+    type Item<'a> = (u16, &'a [u8; 4], &'a [u8], &'a [u8]);
+    let items: [Item; 9] = [
+        (1, b"hvc1", b"SecretName\0", b"TILE-A"),
+        (2, b"hvc1", b"\0", b"TILE-B"),
+        (3, b"grid", b"\0", b"GRID-IN-INDEX"),
+        (4, b"hvc1", b"\0", b"GAINMAP"),
+        (5, b"tmap", b"\0", b"TONEMAP"),
+        (6, b"hvc1", b"\0", b"THUMBNAIL"),
+        (7, b"hvc1", b"\0", b"DEPTHMAP"),
+        (8, b"Exif", b"\0", &exif),
+        (9, b"mime", b"\0application/rdf+xml\0", xmp),
+    ];
+    let ftyp = bx(b"ftyp", &[b"heic", &[0; 4], b"mif1heic"]);
+    let build = |media: u32| {
+        let mut iloc = [&[1, 0, 0, 0, 0x44, 0][..], &9u16.to_be_bytes()].concat();
+        let mut offset = media;
+        let mut idat = Vec::new();
+        for (id, kind, _, data) in items {
+            let in_index = kind == b"grid" || kind == b"mime";
+            let start = if in_index { idat.len() as u32 } else { offset };
+            iloc.extend(id.to_be_bytes());
+            iloc.extend([0, u8::from(in_index), 0, 0, 0, 1]);
+            iloc.extend(be32(&[start, data.len() as u32]));
+            if in_index {
+                idat.extend(data);
+            } else {
+                offset += data.len() as u32;
+            }
+        }
+        let infes: Vec<u8> = items.iter().flat_map(|(id, k, tail, _)| infe(*id, k, tail)).collect();
+        let ipco = bx(
+            b"ipco",
+            &[
+                &bx(b"ispe", &[&be32(&[0, 64, 64])]),
+                &bx(b"udes", &[&be32(&[0]), b"en\0SecretTitle\0\0\0"]),
+                &bx(b"auxC", &[&be32(&[0]), b"urn:com:apple:photo:2020:aux:hdrgainmap\0"]),
+                &bx(b"auxC", &[&be32(&[0]), b"urn:mpeg:hevc:2015:auxid:2\0"]),
+            ],
+        );
+        let ipma = bx(
+            b"ipma",
+            &[
+                &be32(&[0, 3]),
+                &[0, 3, 2, 0x81, 2],
+                &[0, 4, 2, 0x81, 3],
+                &[0, 7, 2, 0x81, 4],
+            ],
+        );
+        let iref = bx(
+            b"iref",
+            &[
+                &be32(&[0]),
+                &iref(b"dimg", 3, &[1, 2]),
+                &iref(b"dimg", 5, &[3, 4]),
+                &iref(b"auxl", 4, &[3]),
+                &iref(b"thmb", 6, &[3]),
+                &iref(b"auxl", 7, &[3]),
+                &iref(b"cdsc", 8, &[3]),
+                &iref(b"cdsc", 9, &[3, 4]),
+            ],
+        );
+        let altr = bx(b"altr", &[&be32(&[0, 100, 2, 5, 3])]);
+        bx(
+            b"meta",
+            &[
+                &be32(&[0]),
+                &bx(b"hdlr", &[&be32(&[0, 0]), b"pict", &[0; 12], b"\0"]),
+                &bx(b"pitm", &[&be32(&[0]), &3u16.to_be_bytes()]),
+                &bx(b"iinf", &[&be32(&[0]), &9u16.to_be_bytes(), &infes]),
+                &iref,
+                &bx(b"iprp", &[&ipco, &ipma]),
+                &bx(b"grpl", &[&altr]),
+                &bx(b"idat", &[&idat]),
+                &bx(b"iloc", &[&iloc]),
+            ],
+        )
+    };
+    let media = (ftyp.len() + build(0).len()) as u32 + 8;
+    let data: Vec<u8> = items
+        .iter()
+        .filter(|(_, kind, _, _)| *kind != b"grid" && *kind != b"mime")
+        .flat_map(|(_, _, _, data)| data.iter().copied())
+        .collect();
+    [ftyp, build(media), bx(b"mdat", &[&data, b"SecretLeftovers"])].concat()
+}
+
+#[test]
+fn heic_keeps_picture_and_hdr_version_and_drops_the_rest() {
+    let input = heic();
+    let scan = scan_bytes(&input).unwrap().unwrap();
+    let details = details::media(&scan);
+    assert_eq!(value(section(&details, "Camera & Software"), "Make"), "Example camera");
+    assert_eq!(value(section(&details, "XMP Metadata"), "creator"), "SecretAuthor");
+    let other = section(&details, "Other Embedded Data");
+    value(other, "Thumbnail");
+    value(other, "Depth map");
+    assert!(other.fields.iter().all(|f| f.label != "HDR gain map"));
+
+    let (name, output) = clean_media("IMG_1.HEIC", &input).unwrap();
+    assert_eq!(name, "IMG_1_clean.HEIC");
+    assert_eq!(output.len(), input.len());
+    for secret in [&b"Secret"[..], b"Example camera", b"THUMBNAIL", b"DEPTHMAP", b"Exif", b"mime"] {
+        assert!(!has(&output, secret), "{}", String::from_utf8_lossy(secret));
+    }
+    for part in [&b"TILE-ATILE-BGAINMAPTONEMAP"[..], b"GRID-IN-INDEX", b"altr"] {
+        assert!(has(&output, part), "{}", String::from_utf8_lossy(part));
+        let at = |bytes: &[u8]| bytes.windows(part.len()).position(|w| w == part);
+        if part.starts_with(b"TILE") {
+            assert_eq!(at(&output), at(&input), "picture data moved");
+        }
+    }
+    assert!(scan_bytes(&output).unwrap().unwrap().found.is_empty());
+}
+
+#[test]
+fn media_cannot_be_converted_and_is_named_by_content() {
+    let dir = Scratch::new();
+    let path = dir.0.join("photo.jpg");
+    fs::write(&path, heic()).unwrap();
+    let out = clean(&path, &Options::default()).unwrap();
+    assert_eq!(out.file_name().unwrap(), "photo_clean.heic");
+    let options = Options {
+        format: Some(ImageFormat::Jpeg),
+        ..Options::default()
+    };
+    assert!(clean(&path, &options).is_err());
+}
+
+/// Damaged files must fail or clean, never panic or hang, and an output is
+/// only ever published free of metadata.
+#[test]
+fn damaged_media_never_panics() {
+    for original in [heic(), video(b"meta", b"gpmd", b"GPS-TELEMETRY")] {
+        for len in 0..original.len() {
+            let _ = scan_bytes(&original[..len]);
+        }
+        for at in 0..original.len() {
+            for value in [0, 1, 0x7f, 0xff] {
+                let mut bytes = original.clone();
+                bytes[at] = value;
+                if let Ok(Some(scan)) = scan_bytes(&bytes) {
+                    details::media(&scan);
+                }
+            }
+        }
+    }
+}

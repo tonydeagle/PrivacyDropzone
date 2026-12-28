@@ -154,7 +154,7 @@
   <div>
     <span class="eyebrow">100% offline · v1.1.0</span>
     <h1>Drop a file in.<br>Get it back without the metadata.</h1>
-    <p class="lede">Privacy Dropzone is a small native Linux app that removes GPS coordinates, camera details, timestamps and document authorship from photos and PDFs. It runs locally and has no networking code.</p>
+    <p class="lede">Privacy Dropzone is a small native Linux app that removes GPS coordinates, camera details, timestamps and document authorship from photos, videos and PDFs. It runs locally and has no networking code.</p>
     <div class="cta">
       <a class="btn primary" href="https://github.com/tonydeagle/PrivacyDropzone/releases/tag/v1.1.0">Get v1.1.0</a>
       <a class="btn" href="https://github.com/tonydeagle/PrivacyDropzone">View source</a>
@@ -174,6 +174,11 @@
         <p>Keeps only what JPEG, PNG and WebP need to display the image, and removes everything else: EXIF, XMP, IPTC, C2PA content credentials, comments and thumbnails. The pixels are not re-encoded, photos stay upright, and Ultra HDR photos keep their main picture.</p>
       </div>
       <div class="card">
+        <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="12" height="12" rx="2"/><path d="M15 11l6-4v10l-6-4z"/></svg></div>
+        <h3>HEIC photos and videos</h3>
+        <p>Removes location, dates and device details from HEIC, MP4 and MOV files, plus hidden data tracks such as GoPro GPS telemetry. Picture and sound are copied bit for bit, never re-encoded.</p>
+      </div>
+      <div class="card">
         <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg></div>
         <h3>PDF scrubbing</h3>
         <p>Removes the document info dictionary, XMP metadata, document ID and editor private data, then saves with object-stream compression.</p>
@@ -186,7 +191,7 @@
       <div class="card">
         <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 15l5-5 4 4 3-3 6 6"/></svg></div>
         <h3>Convert &amp; compress</h3>
-        <p>Switch on Convert images and Clean also converts them to JPG or WebP, with a quality slider and an optional maximum size in pixels.</p>
+        <p>Switch on Convert images and Clean also converts JPEG, PNG and WebP to JPG or WebP, with a quality slider and an optional maximum size in pixels.</p>
       </div>
       <div class="card">
         <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3M16 3h3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-3M12 7v10M8 12h8"/></svg></div>
@@ -209,7 +214,7 @@
     <div class="steps">
       <figure class="step">
         <img class="shot" src="screenshots/dropzone-empty.png" width="920" height="1080" loading="lazy" alt="The empty Privacy Dropzone window with a dashed drop area reading 'Drop files here to clean' and a Choose Files button.">
-        <figcaption><h3><span class="num">1</span>Drop</h3><p>Drag JPEG, PNG, WebP or PDF files onto the window, use Choose Files, or open them from your file manager.</p></figcaption>
+        <figcaption><h3><span class="num">1</span>Drop</h3><p>Drag JPEG, PNG, WebP, HEIC, MP4, MOV or PDF files onto the window, use Choose Files, or open them from your file manager.</p></figcaption>
       </figure>
       <figure class="step">
         <img class="shot" src="screenshots/queue.png" width="920" height="1080" loading="lazy" alt="Five queued files labelled with the metadata found in each, each with an eye button, above a Convert images switch and Clean 5 Files and Merge 2 PDFs buttons.">
@@ -292,9 +297,9 @@
           <thead><tr><th>Option</th><th>Description</th></tr></thead>
           <tbody>
             <tr><td><code>--quick-clean</code></td><td>Clean files without opening the window, then show a desktop notification.</td></tr>
-            <tr><td><code>--inspect</code></td><td>Print an EXIF summary for each image.</td></tr>
+            <tr><td><code>--inspect</code></td><td>Print a metadata summary for each image or video.</td></tr>
             <tr><td><code>--merge</code></td><td>Merge PDFs in argument order into <code>merged_clean.pdf</code>.</td></tr>
-            <tr><td><code>--format jpg|webp</code></td><td>Convert images while cleaning.</td></tr>
+            <tr><td><code>--format jpg|webp</code></td><td>Convert JPEG, PNG and WebP images while cleaning.</td></tr>
             <tr><td><code>--max-dimension N</code></td><td>Shrink images to fit inside an N×N square. Smaller images are not enlarged.</td></tr>
             <tr><td><code>--output-dir DIR</code></td><td>Save output files in this existing folder.</td></tr>
             <tr><td><code>--overwrite</code></td><td>Replace the output file instead of making a numbered copy. When cleaning without converting, this replaces the original. The swap is atomic. Off by default.</td></tr>

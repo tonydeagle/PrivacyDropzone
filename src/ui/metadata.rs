@@ -20,15 +20,18 @@ fn escape(text: &str) -> String {
 }
 
 fn read_details(path: &Path, image_format: Option<ImageFormat>) -> Result<Details, String> {
+    if let Some(scan) = processor::scan_media(path).map_err(|e| e.to_string())? {
+        return Ok(details::media(&scan));
+    }
     let bytes = processor::read_regular(path).map_err(|e| e.to_string())?;
-    match image_format {
+    match image_format.or_else(|| image::guess_format(&bytes).ok()) {
         Some(format) => Ok(details::image(&bytes, format)),
         None => details::pdf(&bytes).map_err(|e| e.to_string()),
     }
 }
 
-/// Shows the metadata of `path`: an image in `image_format`, or a PDF when
-/// `None`.
+/// Shows the metadata of `path`: an image in `image_format`, or when `None`,
+/// whatever its content turns out to be.
 pub fn present_metadata_dialog(
     parent: &adw::ApplicationWindow,
     path: PathBuf,

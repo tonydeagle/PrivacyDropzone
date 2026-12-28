@@ -26,8 +26,13 @@ enum FileKind {
     Jpg,
     Png,
     Webp,
+    Heic,
+    Video,
     Pdf,
 }
+
+/// File types named in the file chooser and in messages.
+const SUPPORTED: &str = "JPG, PNG, WebP, HEIC, MP4, MOV, PDF";
 
 impl FileKind {
     fn from_path(path: &Path) -> Option<Self> {
@@ -39,6 +44,8 @@ impl FileKind {
             "jpg" | "jpeg" => Some(Self::Jpg),
             "png" => Some(Self::Png),
             "webp" => Some(Self::Webp),
+            "heic" | "heif" | "hif" => Some(Self::Heic),
+            "mp4" | "mov" | "m4v" => Some(Self::Video),
             "pdf" => Some(Self::Pdf),
             _ => None,
         }
@@ -49,6 +56,8 @@ impl FileKind {
             Self::Jpg => "JPG",
             Self::Png => "PNG",
             Self::Webp => "WEBP",
+            Self::Heic => "HEIC",
+            Self::Video => "VIDEO",
             Self::Pdf => "PDF",
         }
     }
@@ -57,8 +66,10 @@ impl FileKind {
         self == Self::Pdf
     }
 
-    fn is_image(self) -> bool {
-        !self.is_pdf()
+    /// Whether "Convert images" applies. HEIC photos need a decoder the app
+    /// does not have, so they are cleaned in their own format.
+    fn can_convert(self) -> bool {
+        matches!(self, Self::Jpg | Self::Png | Self::Webp)
     }
 
     fn image_format(self) -> Option<ImageFormat> {
@@ -66,7 +77,7 @@ impl FileKind {
             Self::Jpg => Some(ImageFormat::Jpeg),
             Self::Png => Some(ImageFormat::Png),
             Self::Webp => Some(ImageFormat::WebP),
-            Self::Pdf => None,
+            Self::Heic | Self::Video | Self::Pdf => None,
         }
     }
 }
@@ -82,6 +93,8 @@ struct PdfMetadataSummary {
 enum FileMetadata {
     Scanning,
     Image(ImageInspection),
+    /// A HEIC photo or a video, whose metadata is more than Exif.
+    Media(ImageInspection),
     Pdf(PdfMetadataSummary),
     Error(String),
 }
@@ -197,7 +210,7 @@ impl QueueModel {
     fn image_count(&self) -> usize {
         self.items
             .iter()
-            .filter(|item| item.kind.is_image())
+            .filter(|item| item.kind.can_convert())
             .count()
     }
 
@@ -238,12 +251,20 @@ impl QueueModel {
 }
 
 fn inspect_file(path: &Path, kind: FileKind) -> FileMetadata {
+    // Go by content: phones and apps often mislabel HEIC and JPEG files.
+    match processor::scan_media(path) {
+        Ok(Some(scan)) => {
+            return FileMetadata::Media(processor::details::media_summary(&scan).into());
+        }
+        Ok(None) => {}
+        Err(e) => return FileMetadata::Error(e.to_string()),
+    }
     let bytes = match processor::read_regular(path) {
         Ok(b) => b,
         Err(e) => return FileMetadata::Error(e.to_string()),
     };
     match kind {
-        FileKind::Jpg | FileKind::Png | FileKind::Webp => {
+        FileKind::Jpg | FileKind::Png | FileKind::Webp | FileKind::Heic | FileKind::Video => {
             match processor::image_clean::inspect(&bytes) {
                 Ok(summary) => FileMetadata::Image(summary.into()),
                 Err(e) => FileMetadata::Error(e.to_string()),
@@ -350,7 +371,7 @@ fn clean_label(total: usize, converting: bool) -> String {
     }
 }
 
-/// Cleans queue items (id, path, is image), converting the images when a
+/// Cleans queue items (id, path, can convert), converting images when a
 /// conversion is given, and reports each outcome through `send`. Returns the
 /// summary toast, or `None` once `send` reports the window is gone.
 fn clean_items(
@@ -360,7 +381,7 @@ fn clean_items(
 ) -> Option<String> {
     let (to_convert, to_clean): (Vec<_>, Vec<_>) = work
         .into_iter()
-        .map(|(id, path, is_image)| (id, path, is_image && conversion.is_some()))
+        .map(|(id, path, can_convert)| (id, path, can_convert && conversion.is_some()))
         .partition(|(_, _, convert)| *convert);
     let mut saved = 0usize;
     let mut failed = 0usize;
@@ -551,7 +572,7 @@ impl DropzoneWindow {
         empty_title.add_css_class("title-3");
 
         let empty_sub = gtk4::Label::builder()
-            .label("JPEG, PNG, WebP, or PDF — stripped locally without overwriting originals")
+            .label("Photos, videos and PDFs, including HEIC, MP4 and MOV — stripped locally without overwriting originals")
             .wrap(true)
             .justify(gtk4::Justification::Center)
             .build();
@@ -971,7 +992,7 @@ impl DropzoneWindow {
             return;
         }
         let dialog = gtk4::FileChooserNative::builder()
-            .title("Add Images or PDFs")
+            .title("Add Photos, Videos or PDFs")
             .transient_for(&self.inner.window)
             .action(gtk4::FileChooserAction::Open)
             .select_multiple(true)
@@ -979,8 +1000,18 @@ impl DropzoneWindow {
             .build();
 
         let filter = gtk4::FileFilter::new();
-        filter.set_name(Some("Supported files (JPG, PNG, WebP, PDF)"));
-        for mime in ["image/jpeg", "image/png", "image/webp", "application/pdf"] {
+        filter.set_name(Some(&format!("Supported files ({SUPPORTED})")));
+        for mime in [
+            "image/jpeg",
+            "image/png",
+            "image/webp",
+            "image/heic",
+            "image/heif",
+            "video/mp4",
+            "video/quicktime",
+            "video/x-m4v",
+            "application/pdf",
+        ] {
             filter.add_mime_type(mime);
         }
         dialog.add_filter(&filter);
@@ -1023,9 +1054,9 @@ impl DropzoneWindow {
 
         if skipped > 0 {
             let msg = if skipped == 1 {
-                "Skipped 1 unsupported file (supported: JPG, PNG, WebP, PDF)".to_string()
+                format!("Skipped 1 unsupported file (supported: {SUPPORTED})")
             } else {
-                format!("Skipped {skipped} unsupported files (supported: JPG, PNG, WebP, PDF)")
+                format!("Skipped {skipped} unsupported files (supported: {SUPPORTED})")
             };
             self.show_toast(&msg);
         } else if report.added.is_empty() && report.duplicates > 0 {
@@ -1091,7 +1122,7 @@ impl DropzoneWindow {
         })
     }
 
-    fn sync_image_options(&self, busy: bool, image_count: usize) {
+    fn sync_image_options(&self, busy: bool, image_count: usize, has_heic: bool) {
         let inner = &self.inner;
         inner.options_list.set_visible(image_count > 0);
         inner.options_list.set_sensitive(!busy);
@@ -1102,6 +1133,9 @@ impl DropzoneWindow {
             .max_dim_spin
             .set_sensitive(inner.max_dim_switch.is_active());
         let summary = match self.conversion() {
+            Some(conversion) if has_heic => {
+                format!("{}. HEIC photos stay HEIC", conversion.summary())
+            }
             Some(conversion) => conversion.summary(),
             None => "Off: images keep their format and quality".to_string(),
         };
@@ -1114,6 +1148,7 @@ impl DropzoneWindow {
         let total = queue.items.len();
         let pdf_count = queue.pdf_count();
         let image_count = queue.image_count();
+        let has_heic = queue.items.iter().any(|item| item.kind == FileKind::Heic);
         drop(queue);
 
         self.inner
@@ -1142,7 +1177,7 @@ impl DropzoneWindow {
             .merge_btn
             .set_label(&format!("Merge {pdf_count} PDFs"));
 
-        self.sync_image_options(busy, image_count);
+        self.sync_image_options(busy, image_count, has_heic);
     }
 
     fn set_busy(&self, busy: bool, status: Option<&str>) {
@@ -1338,8 +1373,8 @@ impl DropzoneWindow {
     }
 
     /// Cleans every queued file. With image conversion switched on, images
-    /// are also converted (which strips their metadata too); PDFs are always
-    /// cleaned as they are.
+    /// are also converted (which strips their metadata too); HEIC photos,
+    /// videos and PDFs are always cleaned as they are.
     fn run_clean_all(&self) {
         if *self.inner.busy.borrow() {
             return;
@@ -1350,14 +1385,14 @@ impl DropzoneWindow {
             .borrow()
             .items
             .iter()
-            .map(|item| (item.id, item.path.clone(), item.kind.is_image()))
+            .map(|item| (item.id, item.path.clone(), item.kind.can_convert()))
             .collect();
         if work.is_empty() {
             return;
         }
         let conversion = self
             .conversion()
-            .filter(|_| work.iter().any(|(_, _, is_image)| *is_image));
+            .filter(|_| work.iter().any(|(_, _, can_convert)| *can_convert));
 
         let status = match &conversion {
             Some(c) => format!(
@@ -1513,7 +1548,8 @@ fn populate_metadata_pills(
         FileMetadata::Scanning => {
             container.append(&make_pill("Scanning…", "pill-muted", None));
         }
-        FileMetadata::Image(info) => {
+        FileMetadata::Image(info) | FileMetadata::Media(info) => {
+            let is_media = matches!(metadata, FileMetadata::Media(_));
             if info.gps {
                 container.append(&make_pill(
                     "GPS Found",
@@ -1533,14 +1569,16 @@ fn populate_metadata_pills(
                     details.push(format!("Date: {dt}"));
                 }
                 let tip = (!details.is_empty()).then(|| details.join("\n"));
-                let text = format!(
-                    "{} EXIF {}",
-                    info.tag_count,
-                    plural(info.tag_count, "tag", "tags")
-                );
+                let noun = if is_media {
+                    plural(info.tag_count, "metadata item", "metadata items")
+                } else {
+                    plural(info.tag_count, "EXIF tag", "EXIF tags")
+                };
+                let text = format!("{} {noun}", info.tag_count);
                 container.append(&make_pill(&text, "pill-warning", tip.as_deref()));
             } else if !info.gps {
-                container.append(&make_pill("No EXIF", "pill-success", None));
+                let text = if is_media { "No metadata" } else { "No EXIF" };
+                container.append(&make_pill(text, "pill-success", None));
             }
         }
         FileMetadata::Pdf(info) => {
@@ -1844,6 +1882,33 @@ mod tests {
         };
         assert_eq!(webp.summary(), "To lossless WebP, max 1920 px");
         assert_eq!(webp.label(), "WebP");
+    }
+
+    #[test]
+    fn phone_formats_are_queued_but_not_converted() {
+        for (name, kind) in [
+            ("IMG_1.HEIC", FileKind::Heic),
+            ("a.heif", FileKind::Heic),
+            ("IMG_1.MOV", FileKind::Video),
+            ("a.mp4", FileKind::Video),
+            ("a.m4v", FileKind::Video),
+        ] {
+            assert_eq!(FileKind::from_path(Path::new(name)), Some(kind));
+            assert!(!kind.can_convert() && !kind.is_pdf());
+        }
+    }
+
+    #[test]
+    fn mislabelled_photo_is_inspected_by_content() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("IMG_1.HEIC");
+        fs::write(&path, sample_jpeg_with_gps()).unwrap();
+        match inspect_file(&path, FileKind::Heic) {
+            FileMetadata::Image(info) => assert!(info.gps),
+            other => panic!("expected image metadata, got {other:?}"),
+        }
+        fs::write(&path, b"not a photo").unwrap();
+        assert!(matches!(inspect_file(&path, FileKind::Heic), FileMetadata::Error(_)));
     }
 
     #[test]

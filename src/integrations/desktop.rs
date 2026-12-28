@@ -22,7 +22,13 @@ pub struct Desktop {
     config_dirs: Vec<PathBuf>,
 }
 
-const MIMES: &str = "image/jpeg;image/png;image/webp;application/pdf;";
+const MIMES: &str = "image/jpeg;image/png;image/webp;image/heic;image/heif;video/mp4;video/quicktime;video/x-m4v;application/pdf;";
+const PATTERNS: &str = "*.jpg;*.jpeg;*.png;*.webp;*.heic;*.heif;*.hif;*.mp4;*.mov;*.m4v;*.pdf;*.JPG;*.JPEG;*.PNG;*.WEBP;*.HEIC;*.HEIF;*.HIF;*.MP4;*.MOV;*.M4V;*.PDF";
+/// What versions up to 1.1 installed, before HEIC and video support. Files
+/// with these are ours to upgrade or remove, not edits by the user.
+const OLD_MIMES: &str = "image/jpeg;image/png;image/webp;application/pdf;";
+const OLD_PATTERNS: &str =
+    "*.jpg;*.jpeg;*.png;*.webp;*.pdf;*.JPG;*.JPEG;*.PNG;*.WEBP;*.PDF";
 const QUICK: &str = "Quick Clean (Strip Metadata)";
 const QUICK_CMD: &str = "privacy-dropzone --quick-clean -- %F";
 const OPEN_CMD: &str = "privacy-dropzone -- %F";
@@ -111,7 +117,9 @@ impl Desktop {
         }
         let xml = fs::read_to_string(path)?;
         let doc = parse_actions(&xml)?;
-        Ok(owned_actions(&doc).next().is_some())
+        // An outdated action counts as not installed, so it can be upgraded.
+        let mut owned = owned_actions(&doc).peekable();
+        Ok(owned.peek().is_some() && !owned.any(|action| old_patterns(action).is_some()))
     }
 
     pub fn install(&self, integration: Integration) -> io::Result<()> {
@@ -143,7 +151,9 @@ impl Desktop {
             return update_thunar(&path, mode, install, &self.config_dirs);
         };
         if let Some(mode) = mode {
-            if fs::read(&path)? != entry.content.as_bytes() {
+            let content = fs::read(&path)?;
+            let outdated = content == entry.content.replace(MIMES, OLD_MIMES).as_bytes();
+            if content != entry.content.as_bytes() && !outdated {
                 return Err(io::Error::new(
                     ErrorKind::AlreadyExists,
                     format!("preserving modified file {}", path.display()),
@@ -152,7 +162,7 @@ impl Desktop {
             if !install {
                 return fs::remove_file(path);
             }
-            if !entry.executable || mode & 0o100 != 0 {
+            if content == entry.content.as_bytes() && (!entry.executable || mode & 0o100 != 0) {
                 return Ok(());
             }
         } else if !install {
@@ -220,6 +230,15 @@ fn owned_actions<'a>(
     })
 }
 
+/// Where an action we installed lists the file types of version 1.1.
+fn old_patterns(action: roxmltree::Node<'_, '_>) -> Option<std::ops::Range<usize>> {
+    let patterns = action.children().find(|n| n.has_tag_name("patterns"))?;
+    (patterns.text() == Some(OLD_PATTERNS))
+        .then(|| patterns.first_child())
+        .flatten()
+        .map(|text| text.range())
+}
+
 fn default_thunar_xml(config_dirs: &[PathBuf]) -> io::Result<String> {
     for dir in config_dirs {
         match fs::read_to_string(dir.join("Thunar/uca.xml")) {
@@ -243,10 +262,11 @@ fn update_thunar(
     };
     let doc = parse_actions(&xml)?;
     let owned: Vec<_> = owned_actions(&doc).map(|node| node.range()).collect();
+    let outdated: Vec<_> = owned_actions(&doc).filter_map(old_patterns).collect();
     if install && !owned.is_empty() && mode.is_none() {
         return write_atomic(path, xml.as_bytes(), 0o600);
     }
-    if (install && !owned.is_empty()) || (!install && owned.is_empty()) {
+    if (install && !owned.is_empty() && outdated.is_empty()) || (!install && owned.is_empty()) {
         return Ok(());
     }
     let original = xml.clone();
@@ -264,9 +284,13 @@ fn update_thunar(
         for range in owned.into_iter().rev() {
             xml.replace_range(range, "");
         }
+    } else if !outdated.is_empty() {
+        for range in outdated.into_iter().rev() {
+            xml.replace_range(range, PATTERNS);
+        }
     } else {
         let action = format!(
-            "<action>\n<name>{QUICK}</name>\n<unique-id>{THUNAR_ID}</unique-id>\n<command>{QUICK_CMD}</command>\n<patterns>*.jpg;*.jpeg;*.png;*.webp;*.pdf;*.JPG;*.JPEG;*.PNG;*.WEBP;*.PDF</patterns>\n<image-files/>\n<other-files/>\n</action>"
+            "<action>\n<name>{QUICK}</name>\n<unique-id>{THUNAR_ID}</unique-id>\n<command>{QUICK_CMD}</command>\n<patterns>{PATTERNS}</patterns>\n<image-files/>\n<other-files/>\n</action>"
         );
         let root = doc.root_element().range();
         if xml[root.clone()].ends_with("/>") {
@@ -351,6 +375,45 @@ mod tests {
                 desktop.uninstall(integration)?;
                 desktop.uninstall(integration)?;
                 assert!(!path.try_exists()?);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn entries_from_older_versions_are_upgraded_or_removed() -> io::Result<()> {
+        for integration in [
+            Integration::Application,
+            Integration::Manager(FileManager::Dolphin),
+            Integration::Manager(FileManager::Nemo),
+            THUNAR,
+        ] {
+            let (_root, desktop) = sandbox();
+            let path = match integration.entry() {
+                Some(entry) => desktop.data.join(entry.path),
+                None => desktop.config.join("Thunar/uca.xml"),
+            };
+            desktop.install(integration)?;
+            let current = fs::read_to_string(&path)?;
+            let old = current
+                .replace(MIMES, OLD_MIMES)
+                .replace(PATTERNS, OLD_PATTERNS);
+            assert_ne!(old, current);
+
+            fs::write(&path, &old)?;
+            assert!(!desktop.is_installed(integration)?);
+            desktop.install(integration)?;
+            assert_eq!(fs::read_to_string(&path)?, current);
+            assert!(desktop.is_installed(integration)?);
+
+            fs::write(&path, &old)?;
+            desktop.uninstall(integration)?;
+            assert!(!desktop.is_installed(integration)?);
+            assert!(!fs::read_to_string(&path).unwrap_or_default().contains("quick-clean"));
+
+            if integration.entry().is_some() {
+                fs::write(&path, format!("{old}# mine\n"))?;
+                assert!(desktop.install(integration).is_err());
             }
         }
         Ok(())

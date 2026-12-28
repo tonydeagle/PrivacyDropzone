@@ -10,8 +10,9 @@ use img_parts::{jpeg::Jpeg, png::Png, riff::RiffContent, webp::WebP};
 use lopdf::{Dictionary, Document, Object};
 
 use super::{
-    Result,
+    MetadataSummary, Result,
     image_clean::{JFIF_HEADER_LEN, clean_scans, keep_jpeg_segment, keep_png_chunk, keep_webp_chunk},
+    isobmff::{self, Kind, Scan},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,13 +69,7 @@ fn shorten(value: &str) -> String {
 }
 
 fn size(bytes: usize) -> String {
-    if bytes < 1024 {
-        format!("{bytes} bytes")
-    } else if bytes < 1024 * 1024 {
-        format!("{:.1} KB", bytes as f64 / 1024.0)
-    } else {
-        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
-    }
+    isobmff::size(bytes as u64)
 }
 
 /// "DateTimeOriginal" → "Date Time Original", "GPSAltitude" → "GPS Altitude".
@@ -179,6 +174,12 @@ fn gps_coordinate(exif: &Exif, value: Tag, reference: Tag) -> Option<f64> {
     Some(if negative { -degrees } else { degrees })
 }
 
+fn coordinates(lat: f64, lon: f64) -> String {
+    let ns = if lat < 0.0 { 'S' } else { 'N' };
+    let ew = if lon < 0.0 { 'W' } else { 'E' };
+    format!("{:.5}° {ns}, {:.5}° {ew}", lat.abs(), lon.abs())
+}
+
 fn exif_sections(exif: &Exif, details: &mut Details) {
     let mut location = Vec::new();
     let mut dates = Vec::new();
@@ -191,12 +192,7 @@ fn exif_sections(exif: &Exif, details: &mut Details) {
         gps_coordinate(exif, Tag::GPSLatitude, Tag::GPSLatitudeRef),
         gps_coordinate(exif, Tag::GPSLongitude, Tag::GPSLongitudeRef),
     ) {
-        let ns = if lat < 0.0 { 'S' } else { 'N' };
-        let ew = if lon < 0.0 { 'W' } else { 'E' };
-        location.push(field(
-            "Coordinates",
-            format!("{:.5}° {ns}, {:.5}° {ew}", lat.abs(), lon.abs()),
-        ));
+        location.push(field("Coordinates", coordinates(lat, lon)));
     }
 
     for f in exif.fields() {
@@ -484,6 +480,147 @@ fn xmp_fields(xml: &[u8]) -> Vec<Field> {
         fields.push(field("More XMP properties", more.to_string()));
     }
     fields
+}
+
+// ------------------------------------------------- HEIC photos and videos ---
+
+/// "+37.3349-122.0090+010.500/" → latitude, longitude and altitude.
+fn iso6709(text: &str) -> Option<(f64, f64, Option<f64>)> {
+    let mut parts: Vec<String> = Vec::new();
+    for c in text.chars() {
+        match c {
+            '+' | '-' => parts.push(c.to_string()),
+            '0'..='9' | '.' => parts.last_mut()?.push(c),
+            _ => break,
+        }
+    }
+    // More whole digits would mean degrees and minutes run together.
+    let degrees = |part: &String, digits: usize| {
+        let whole = part[1..].split('.').next()?.len();
+        (whole <= digits).then(|| part.parse::<f64>().ok())?
+    };
+    let altitude = parts.get(2).and_then(|p| p.parse().ok());
+    Some((degrees(parts.first()?, 2)?, degrees(parts.get(1)?, 3)?, altitude))
+}
+
+/// Seconds since 1904 as a UTC date and time.
+fn date_1904(seconds: u64) -> String {
+    let (days, time) = (seconds / 86400, seconds % 86400);
+    // Civil date from a day count, with years starting in March so the leap
+    // day comes last. 1904-01-01 is day 695361 after 0000-03-01.
+    let days = days + 695_361;
+    let era = days / 146_097;
+    let doe = days % 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + u64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02} {:02}:{:02}:{:02} UTC",
+        time / 3600,
+        time / 60 % 60,
+        time % 60
+    )
+}
+
+fn is_location(key: &str) -> bool {
+    key.starts_with("location")
+}
+
+/// Everything cleaning removes from a HEIC photo or a video.
+pub fn media(scan: &Scan) -> Details {
+    let found = &scan.found;
+    let mut details = Details::default();
+    if let Some(tiff) = &found.exif {
+        match Reader::new().read_raw(tiff.clone()) {
+            Ok(exif) => exif_sections(&exif, &mut details),
+            Err(_) => details.push(OTHER, vec![field("Exif", size(tiff.len()))]),
+        }
+        // The picture carries its own rotation, so this tag goes as well.
+        details.notes.clear();
+    }
+
+    let mut location = Vec::new();
+    let mut dates = Vec::new();
+    let mut camera = Vec::new();
+    let mut people = Vec::new();
+    for (key, value) in &found.tags {
+        let entry = |label: &str| field(label, shorten(value));
+        match key.as_str() {
+            "location.ISO6709" => match iso6709(value) {
+                Some((lat, lon, altitude)) => {
+                    location.push(field("Coordinates", coordinates(lat, lon)));
+                    if let Some(altitude) = altitude {
+                        location.push(field("Altitude", format!("{altitude} m")));
+                    }
+                }
+                None => location.push(entry("Coordinates")),
+            },
+            "creationdate" => dates.push(entry("Taken")),
+            "make" | "manufacturer" => camera.push(entry("Make")),
+            "model" => camera.push(entry("Model")),
+            "software" => camera.push(entry("Software")),
+            "encoder" => camera.push(entry("Encoder")),
+            "track name" | "handler name" => camera.push(entry("Track name")),
+            "content.identifier" => people.push(entry("Live Photo ID")),
+            "title" | "author" | "artist" | "comment" | "copyright" | "description" => {
+                people.push(entry(&capitalized(key)));
+            }
+            key if is_location(key) => location.push(entry(&capitalized(key))),
+            key => camera.push(entry(&capitalized(key))),
+        }
+    }
+    for (label, seconds) in &found.dates {
+        dates.push(field(*label, date_1904(*seconds)));
+    }
+    merge(&mut details, "Location", location);
+    merge(&mut details, "Date & Time", dates);
+    merge(&mut details, "Camera & Software", camera);
+    merge(&mut details, "Description & Ownership", people);
+    let mut other = Vec::new();
+    let mut xmp = Vec::new();
+    for packet in &found.xmp {
+        other.push(field("XMP metadata", size(packet.len())));
+        xmp.extend(xmp_fields(packet));
+    }
+    merge(&mut details, "XMP Metadata", xmp);
+    other.extend(found.blocks.iter().map(|(l, v)| field(l, shorten(v))));
+    merge(&mut details, OTHER, other);
+    if scan.kind == Kind::Heif && found.blocks.iter().any(|(l, _)| l == "HDR gain map") {
+        details
+            .notes
+            .push("The cleaned photo may look less bright on HDR screens.".to_string());
+    }
+    details
+}
+
+/// "content.identifier" → "Content identifier".
+fn capitalized(key: &str) -> String {
+    let text = words(&key.replace(['.', '_', '-'], " "));
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => "Unnamed value".to_string(),
+    }
+}
+
+/// Counts and headline values of what cleaning removes.
+pub fn media_summary(scan: &Scan) -> MetadataSummary {
+    let details = media(scan);
+    let value = |title: &str, labels: &[&str]| {
+        let section = details.sections.iter().find(|s| s.title == title)?;
+        let named = |label: &&str| section.fields.iter().find(|f| f.label == *label);
+        labels.iter().find_map(named).map(|f| f.value.clone())
+    };
+    MetadataSummary {
+        gps: scan.found.gps_track || details.sections.iter().any(|s| s.title == "Location"),
+        make: value("Camera & Software", &["Make"]),
+        model: value("Camera & Software", &["Model"]),
+        date_time: value("Date & Time", &["Taken", "Last changed", "Recorded"]),
+        tag_count: details.sections.iter().map(|s| s.fields.len()).sum(),
+    }
 }
 
 // ------------------------------------------------------------------ PDFs ---
