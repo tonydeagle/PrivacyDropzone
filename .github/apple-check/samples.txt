@@ -1,0 +1,17 @@
+iphone-8.heic https://raw.githubusercontent.com/drewnoakes/metadata-extractor-images/4d16baa6cd26d20be0df1a8617550df566c39bd1/heic/IMG_1034.heic
+iphone-11-pro-a.heic https://raw.githubusercontent.com/drewnoakes/metadata-extractor-images/4d16baa6cd26d20be0df1a8617550df566c39bd1/heic/IMG_2927.HEIC
+iphone-11-pro-b.heic https://raw.githubusercontent.com/drewnoakes/metadata-extractor-images/4d16baa6cd26d20be0df1a8617550df566c39bd1/heic/IMG_2928.HEIC
+iphone-xr.heic https://raw.githubusercontent.com/drewnoakes/metadata-extractor-images/4d16baa6cd26d20be0df1a8617550df566c39bd1/heic/Issue%20263%20dotnet.heic
+iphone-exif-at-end.heic https://raw.githubusercontent.com/drewnoakes/metadata-extractor-images/4d16baa6cd26d20be0df1a8617550df566c39bd1/heic/exif-at-eof.heic
+samsung-s10.heic https://raw.githubusercontent.com/drewnoakes/metadata-extractor-images/4d16baa6cd26d20be0df1a8617550df566c39bd1/heic/Issue%20487.heic
+sony-a7m4.heif https://raw.githubusercontent.com/drewnoakes/metadata-extractor-images/4d16baa6cd26d20be0df1a8617550df566c39bd1/heif/Sony%20ILCE-7M4%20%28A7M4%29.heif
+nokia-8.heif https://raw.githubusercontent.com/ianare/exif-samples/5332a9cf0220e9c6c93f88a187daa90808051e10/heic/mobile/HMD_Nokia_8.3_5G.heif
+libheif.heic https://raw.githubusercontent.com/strukturag/libheif/12a259a5882dd99d45ec5fc77e296a3b620d1e2e/examples/example.heic
+iphone-14-pro.mov https://raw.githubusercontent.com/drewnoakes/metadata-extractor-images/4d16baa6cd26d20be0df1a8617550df566c39bd1/mov/apple-livephoto-quicktime.mov
+iphone-x.mov https://raw.githubusercontent.com/drewnoakes/metadata-extractor-images/4d16baa6cd26d20be0df1a8617550df566c39bd1/mov/Issue%20234%20dotnet.mov
+iphone-6.mov https://raw.githubusercontent.com/drewnoakes/metadata-extractor-images/4d16baa6cd26d20be0df1a8617550df566c39bd1/mov/with-gps.mov
+sony-a7m3.mp4 https://raw.githubusercontent.com/drewnoakes/metadata-extractor-images/4d16baa6cd26d20be0df1a8617550df566c39bd1/mp4/Sony%20ILCE-7M3%20%28A7M3%29.mp4
+nokia-6.mp4 https://raw.githubusercontent.com/drewnoakes/metadata-extractor-images/4d16baa6cd26d20be0df1a8617550df566c39bd1/mp4/Nokia%206.1.mp4
+android-gps.mp4 https://raw.githubusercontent.com/drewnoakes/metadata-extractor-images/4d16baa6cd26d20be0df1a8617550df566c39bd1/mp4/with-gps.mp4
+gopro-hero5.mp4 https://raw.githubusercontent.com/gopro/gpmf-parser/40a3826be167b7683a1500d68ef8faad560e7148/samples/hero5.mp4
+gopro-hero8.mp4 https://raw.githubusercontent.com/gopro/gpmf-parser/40a3826be167b7683a1500d68ef8faad560e7148/samples/hero8.mp4

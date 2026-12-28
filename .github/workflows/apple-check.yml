@@ -1,0 +1,67 @@
+name: Apple check
+
+# Cleans public sample files on Linux, then opens them on macOS with the
+# photo and video frameworks that iPhones also use.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - src/processor/**
+      - .github/apple-check/**
+      - .github/workflows/apple-check.yml
+
+permissions:
+  contents: read
+
+jobs:
+  clean:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgtk-4-dev libadwaita-1-dev libdbus-1-dev pkgconf
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Download samples
+        run: |
+          mkdir -p check/original check/cleaned
+          while read -r name url; do
+            echo "$url -o check/original/$name"
+          done < .github/apple-check/samples.txt |
+            xargs -P 6 -L 1 curl -sSfL --retry 3
+
+      - name: Clean samples
+        run: |
+          cargo build --locked
+          target/debug/privacy-dropzone --quick-clean --overwrite \
+            --output-dir check/cleaned -- check/original/*
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: samples
+          path: check
+          retention-days: 3
+
+  open:
+    needs: clean
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: samples
+          path: check
+
+      - name: Compare originals and cleaned copies
+        run: |
+          swiftc -O .github/apple-check/main.swift -o apple-check
+          ./apple-check check/original check/cleaned
