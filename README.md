@@ -18,6 +18,8 @@ Privacy Dropzone is a small native Linux app that removes GPS coordinates, camer
 
 ## Features
 
+HEIC and video support is new in 1.2, which is [in beta](https://github.com/tonydeagle/PrivacyDropzone/releases).
+
 - **Lossless image stripping.** Keeps only what JPEG, PNG and WebP need to display the image (pixels, colour profile, transparency, animation) and removes everything else: EXIF, XMP, IPTC, C2PA content credentials, comments, thumbnails and vendor data. Pixels are not re-encoded. The rotation tag is kept so photos stay upright, and Ultra HDR photos keep only their main picture.
 - **HEIC photos.** Keeps the main picture, its transparency and its standard HDR version, and removes everything else: Exif, XMP, thumbnails, depth maps, portrait masks, Apple's older HDR gain map, motion photo clips and any additional pictures in the file.
 - **MP4 and MOV videos.** Removes location, dates, device details and vendor data, plus whole data tracks such as GoPro telemetry, timecode and iPhone face-detection data. Subtitles stay, unless they are a drone's GPS log. Picture and sound are copied bit for bit, and videos are never loaded into memory whole.

@@ -79,6 +79,16 @@
   </supports>
 
   <releases>
+    <release version="1.2.0~beta1" type="development" date="2026-12-28">
+      <description>
+        <p>Beta: iPhone photos, and videos.</p>
+        <ul>
+          <li>Clean HEIC and HEIF photos, the format iPhones use, without re-encoding them</li>
+          <li>Clean MP4, MOV and M4V videos, including GPS and sensor tracks recorded by phones, action cameras and drones</li>
+          <li>File manager actions cover the new formats; if you installed them with an earlier version, install them again from the app</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.1.0" date="2026-12-17">
       <description>
         <p>See what is in each file, and a simpler window.</p>
