@@ -2,7 +2,7 @@
 //! Everything listed here is removed by cleaning, except where a section
 //! says otherwise.
 
-use std::io::Cursor;
+use std::{collections::BTreeSet, io::Cursor};
 
 use exif::{Context, Exif, In, Reader, Tag, Value};
 use image::ImageFormat;
@@ -13,6 +13,7 @@ use super::{
     MetadataSummary, Result,
     image_clean::{JFIF_HEADER_LEN, clean_scans, keep_jpeg_segment, keep_png_chunk, keep_webp_chunk},
     isobmff::{self, Kind, Scan},
+    pdf_clean,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -698,6 +699,50 @@ fn info_fields(doc: &Document, info: &Dictionary) -> Vec<Field> {
         .collect()
 }
 
+/// Who commented on or marked up a PDF, and when.
+fn annotation_fields(doc: &Document) -> Vec<Field> {
+    let mut found = BTreeSet::new();
+    let mut check = |dict: &Dictionary| {
+        if !pdf_clean::is_annotation(dict) {
+            return;
+        }
+        let text = |key: &[u8]| {
+            let (_, value) = doc.dereference(dict.get(key).ok()?).ok()?;
+            Some(pdf_text(value.as_str().ok()?)).filter(|t| !t.is_empty())
+        };
+        if pdf_clean::title_is_author(dict) {
+            found.extend(text(b"T").map(|name| ("Author", shorten(&name))));
+        }
+        for key in [&b"CreationDate"[..], b"M"] {
+            found.extend(text(key).map(|date| ("Date", pdf_date(&date).unwrap_or(date))));
+        }
+    };
+    for object in doc.objects.values() {
+        let Ok(dict) = object.as_dict() else { continue };
+        check(dict);
+        // Annotations may also be written directly in the page's list.
+        if let Ok(list) = dict.get(b"Annots").and_then(Object::as_array) {
+            list.iter().filter_map(|o| o.as_dict().ok()).for_each(&mut check);
+        }
+    }
+    found.into_iter().map(|(l, v)| field(l, v)).collect()
+}
+
+/// What the photos inside a PDF carry, one field for each photo with metadata.
+fn photo_fields(doc: &Document) -> Vec<Field> {
+    doc.objects
+        .values()
+        .filter_map(|o| pdf_clean::embedded_jpeg(doc, o.as_stream().ok()?).ok()?)
+        .filter_map(|jpeg| {
+            let details = image(&jpeg, ImageFormat::Jpeg);
+            let titles: Vec<_> = details.sections.iter().map(|s| s.title).collect();
+            (!titles.is_empty()).then(|| titles.join(", "))
+        })
+        .enumerate()
+        .map(|(i, titles)| field(format!("Photo {}", i + 1), titles))
+        .collect()
+}
+
 pub fn pdf(input: &[u8]) -> Result<Details> {
     let doc = Document::load_mem(input)?;
     let mut details = Details::default();
@@ -727,6 +772,10 @@ pub fn pdf(input: &[u8]) -> Result<Details> {
         xmp.extend(xmp_fields(&content));
     }
     details.push("XMP Metadata", xmp);
+    if !doc.is_encrypted() {
+        details.push("Comments & Markup", annotation_fields(&doc));
+        details.push("Photos Inside", photo_fields(&doc));
+    }
 
     if let Ok(Object::Array(ids)) = doc.trailer.get(b"ID")
         && let Some(Object::String(id, _)) = ids.first()
