@@ -40,6 +40,8 @@ Download `privacy-dropzone-<version>-x86_64.flatpak` from the [releases page](ht
 flatpak install --user privacy-dropzone-*-x86_64.flatpak
 ```
 
+If you have only just installed Flatpak itself, log out and back in so the app shows up in your launcher.
+
 The GNOME runtime it needs is fetched from Flathub automatically. The app runs sandboxed with no network access. It can read and write your home folder and mounted drives, so cleaned copies can be saved next to the originals. The file manager integrations are not available in the Flatpak. Updates are not automatic: install the newer file over the old one when a new release comes out.
 
 ### Prebuilt binary

@@ -67,6 +67,18 @@ impl Input {
     }
 }
 
+/// Inside the Flatpak, a file the sandbox can't see looks like a missing one, so
+/// say where it can look.
+fn explain_missing(error: io::Error, sandboxed: bool) -> io::Error {
+    if !sandboxed || error.kind() != io::ErrorKind::NotFound {
+        return error;
+    }
+    io::Error::new(
+        io::ErrorKind::NotFound,
+        "file not found (the Flatpak can only open files in your home folder and on mounted drives)",
+    )
+}
+
 /// Open a regular file. FIFOs, sockets and devices are refused instead of
 /// blocking forever (FIFO) or reading without end (`/dev/zero`). Opening with
 /// `O_NONBLOCK` keeps `open(2)` on a FIFO from waiting for a writer; the flag
@@ -75,7 +87,8 @@ fn open_regular(path: &Path) -> io::Result<(File, Metadata)> {
     let file = OpenOptions::new()
         .read(true)
         .custom_flags(OFlags::NONBLOCK.bits() as i32)
-        .open(path)?;
+        .open(path)
+        .map_err(|e| explain_missing(e, in_flatpak()))?;
     let metadata = file.metadata()?;
     if !metadata.is_file() {
         return Err(io::Error::new(
@@ -265,6 +278,11 @@ fn publish(
     Err(Error::Invalid("output names exhausted"))
 }
 
+/// Whether the app is running as a Flatpak.
+pub(crate) fn in_flatpak() -> bool {
+    Path::new("/.flatpak-info").exists()
+}
+
 /// Whether `dir` is inside the xdg-document-portal mount (`/run/user/<uid>/doc`
 /// or `/run/flatpak/doc`), where a sandboxed app sees files it was handed
 /// without access to their real folder.
@@ -342,7 +360,7 @@ fn clean_guarded(path: &Path, options: &Options, guard: &Guard) -> Result<PathBu
     // replacing the link would leave the metadata-laden original untouched.
     let resolved;
     let path = if options.overwrite && options.output_dir.is_none() {
-        resolved = fs::canonicalize(path)?;
+        resolved = fs::canonicalize(path).map_err(|e| explain_missing(e, in_flatpak()))?;
         resolved.as_path()
     } else {
         path
