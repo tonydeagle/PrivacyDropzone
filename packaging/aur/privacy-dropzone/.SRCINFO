@@ -1,6 +1,6 @@
 pkgbase = privacy-dropzone
-	pkgdesc = Offline GTK4 app for stripping metadata from photos and PDFs
-	pkgver = 1.1.0
+	pkgdesc = Offline GTK4 app for stripping metadata from photos, videos and PDFs
+	pkgver = 1.2.0
 	pkgrel = 1
 	url = https://github.com/tonydeagle/PrivacyDropzone
 	arch = x86_64
@@ -16,7 +16,7 @@ pkgbase = privacy-dropzone
 	depends = glibc
 	depends = hicolor-icon-theme
 	conflicts = privacy-dropzone-bin
-	source = privacy-dropzone-1.1.0.tar.gz::https://github.com/tonydeagle/PrivacyDropzone/archive/refs/tags/v1.1.0.tar.gz
-	sha256sums = 2ad1a7b2660d1952c708fe5856af83f4b8b957a6e7bb44bbf9deca7749358ff5
+	source = privacy-dropzone-1.2.0.tar.gz::https://github.com/tonydeagle/PrivacyDropzone/archive/refs/tags/v1.2.0.tar.gz
+	sha256sums = ed50ed3fc1d77e6e890f5462e709deab16561b586fd0efb175104928bf5b11c9
 
 pkgname = privacy-dropzone

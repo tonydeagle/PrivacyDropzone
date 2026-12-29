@@ -38,8 +38,8 @@ modules:
     sources:
       - type: git
         url: https://github.com/tonydeagle/PrivacyDropzone.git
-        tag: v1.1.0
-        commit: f9fad62ef6b446498cc453f7fea3063ab81a3229
+        tag: v1.2.0
+        commit: 889ae3c94a4ce8caaba998ba336b413ed15809d0
         x-checker-data:
           type: git
           tag-pattern: ^v([\d.]+)$
