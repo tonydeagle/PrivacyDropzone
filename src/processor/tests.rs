@@ -20,6 +20,21 @@ fn image_bytes(format: ImageFormat) -> Vec<u8> {
 }
 
 #[test]
+fn missing_files_are_explained_only_inside_the_flatpak() {
+    let missing = || io::Error::from_raw_os_error(Errno::NOENT.raw_os_error());
+    let plain = missing().to_string();
+    assert_eq!(explain_missing(missing(), false).to_string(), plain);
+    let explained = explain_missing(missing(), true);
+    assert_eq!(explained.kind(), io::ErrorKind::NotFound);
+    assert!(explained.to_string().contains("home folder"));
+    let denied = io::Error::from(io::ErrorKind::PermissionDenied);
+    assert_eq!(
+        explain_missing(denied, true).kind(),
+        io::ErrorKind::PermissionDenied
+    );
+}
+
+#[test]
 fn gps_jpeg_inspects_then_cleans_without_changing_scan_bytes() {
     let original = image_bytes(ImageFormat::Jpeg);
     let mut jpeg = Jpeg::from_bytes(original.clone().into()).unwrap();

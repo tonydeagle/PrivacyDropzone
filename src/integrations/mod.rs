@@ -14,7 +14,7 @@ pub enum FileManager {
 /// File-manager actions and launchers live on the host, which a Flatpak sandbox
 /// can neither see nor write to, so integrations are unavailable there.
 pub fn supported() -> bool {
-    !std::path::Path::new("/.flatpak-info").exists()
+    !crate::processor::in_flatpak()
 }
 
 pub fn detect_file_managers() -> Vec<FileManager> {
