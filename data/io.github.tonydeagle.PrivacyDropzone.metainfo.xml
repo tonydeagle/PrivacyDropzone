@@ -79,6 +79,17 @@
   </supports>
 
   <releases>
+    <release version="1.2.0~beta2" type="development" date="2026-12-29">
+      <description>
+        <p>Second beta: more thorough PDF cleaning.</p>
+        <ul>
+          <li>PDF comments, highlights and other markup lose their author names and dates; the comments themselves stay</li>
+          <li>JPEG photos inside PDFs lose their location, camera details and other metadata, without re-encoding them</li>
+          <li>PDFs whose only metadata is in comments or photos are now labelled, and the details window lists what was found</li>
+          <li>PDFs containing a photo too damaged to clean are refused instead of partly cleaned</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.2.0~beta1" type="development" date="2026-12-28">
       <description>
         <p>Beta: iPhone photos, and videos.</p>
