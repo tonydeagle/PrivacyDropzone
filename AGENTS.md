@@ -49,3 +49,9 @@ privacy-dropzone/
         ├── metadata.rs         # Metadata details window opened from a queued file
         ├── window.rs           # Compact 460x540 Dropzone window + gtk4::DropTarget (gdk::FileList)
         └── settings.rs         # Integrations dialog (one-click install/uninstall)
+```
+
+---
+
+## 4. Apple Check
+Before merging changes to `src/processor`, run the Apple check on a local Mac, not on a GitHub macOS runner: download the `samples` artifact from the PR's latest "Apple check samples" run (kept 3 days), then on the Mac run `swiftc -O main.swift -o apple-check` with `.github/apple-check/main.swift` and `./apple-check original cleaned`. It passes only with exit code 0. A green "Apple check samples" run only means the samples are ready.

@@ -1,7 +1,7 @@
-name: Apple check
+name: Apple check samples
 
-# Cleans public sample files on Linux, then opens them on macOS with the
-# photo and video frameworks that iPhones also use.
+# Cleans public sample files on Linux and uploads them. It does not check them:
+# .github/apple-check/main.swift does that, run by hand on a Mac (see AGENTS.md).
 on:
   workflow_dispatch:
   pull_request:
@@ -48,20 +48,3 @@ jobs:
           name: samples
           path: check
           retention-days: 3
-
-  open:
-    needs: clean
-    runs-on: macos-15
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v5
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: samples
-          path: check
-
-      - name: Compare originals and cleaned copies
-        run: |
-          swiftc -O .github/apple-check/main.swift -o apple-check
-          ./apple-check check/original check/cleaned
