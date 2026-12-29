@@ -188,6 +188,170 @@ fn pdf_scrub_and_merge_remove_info_and_xmp_and_keep_page_order() {
     }
 }
 
+/// A JPEG with a camera name, a GPS position, a rotation tag and a comment.
+fn private_jpeg() -> Vec<u8> {
+    let mut jpeg = Jpeg::from_bytes(image_bytes(ImageFormat::Jpeg).into()).unwrap();
+    let fields = [
+        (Tag::Make, Value::Ascii(vec![b"SecretCam".to_vec()])),
+        (Tag::GPSLatitudeRef, Value::Ascii(vec![b"N".to_vec()])),
+        (Tag::Orientation, Value::Short(vec![6])),
+    ]
+    .map(|(tag, value)| Field {
+        tag,
+        ifd_num: In::PRIMARY,
+        value,
+    });
+    let mut writer = Writer::new();
+    fields.iter().for_each(|f| writer.push_field(f));
+    let mut tiff = Cursor::new(Vec::new());
+    writer.write(&mut tiff, false).unwrap();
+    jpeg.set_exif(Some(tiff.into_inner().into()));
+    let comment = JpegSegment::new_with_contents(0xfe, b"SecretNote".as_slice().into());
+    jpeg.segments_mut().insert(0, comment);
+    jpeg.encoder().bytes().to_vec()
+}
+
+fn image_stream(filter: Object, content: Vec<u8>) -> Stream {
+    let dict = dictionary! {
+        "Type" => "XObject", "Subtype" => "Image", "Width" => 18, "Height" => 12,
+        "ColorSpace" => "DeviceRGB", "BitsPerComponent" => 8, "Filter" => filter,
+    };
+    Stream::new(dict, content)
+}
+
+/// The test PDF with extra annotations and images on its only page.
+fn pdf_with(annotations: Vec<Object>, images: Vec<Stream>) -> Vec<u8> {
+    let mut doc = Document::load_mem(&pdf_clean::clean(&pdf("page")).unwrap()).unwrap();
+    let mut names = lopdf::Dictionary::new();
+    for (i, image) in images.into_iter().enumerate() {
+        let id = doc.add_object(image);
+        names.set(format!("Im{i}"), id);
+    }
+    let page = doc.get_pages()[&1];
+    let page = doc.get_dictionary_mut(page).unwrap();
+    page.set("Annots", annotations);
+    page.set("Resources", dictionary! {"XObject" => names});
+    let mut bytes = Vec::new();
+    doc.save_to(&mut bytes).unwrap();
+    bytes
+}
+
+fn annotation(subtype: &str, title: &str) -> lopdf::Dictionary {
+    dictionary! {
+        "Type" => "Annot", "Subtype" => subtype,
+        "Rect" => vec![0.into(), 0.into(), 9.into(), 9.into()],
+        "T" => Object::string_literal(title),
+        "Contents" => Object::string_literal("Please check"),
+        "M" => Object::string_literal("D:20260102030405Z"),
+        "CreationDate" => Object::string_literal("D:20260102030405Z"),
+    }
+}
+
+#[test]
+fn pdf_comments_lose_author_and_dates_but_form_fields_keep_their_names() {
+    let mut untyped = annotation("Highlight", "Second Reviewer");
+    untyped.remove(b"Type");
+    let input = pdf_with(
+        vec![
+            annotation("Text", "Jane Reviewer").into(),
+            untyped.into(),
+            annotation("Widget", "email_field").into(),
+        ],
+        vec![],
+    );
+    let details = details::pdf(&input).unwrap();
+    let comments = section(&details, "Comments & Markup");
+    let authors: Vec<_> = comments.fields.iter().filter(|f| f.label == "Author").collect();
+    assert_eq!(authors.len(), 2, "{authors:?}");
+    assert_eq!(value(comments, "Date"), "2026-01-02 03:04:05 UTC");
+
+    for bytes in [
+        pdf_clean::clean(&input).unwrap(),
+        pdf_clean::merge([Ok(input)]).unwrap(),
+    ] {
+        assert!(details::pdf(&bytes).unwrap().is_empty());
+        let doc = Document::load_mem(&bytes).unwrap();
+        let (_, page) = doc.get_pages().pop_first().unwrap();
+        let annots = doc.get_dictionary(page).unwrap().get(b"Annots").unwrap();
+        let annots: Vec<_> = annots.as_array().unwrap().iter().map(|a| a.as_dict().unwrap()).collect();
+        assert_eq!(annots.len(), 3);
+        for dict in &annots {
+            assert!(!dict.has(b"M") && !dict.has(b"CreationDate"));
+            assert_eq!(dict.get(b"Contents").unwrap().as_str().unwrap(), b"Please check");
+        }
+        assert!(!annots[0].has(b"T") && !annots[1].has(b"T"));
+        assert_eq!(annots[2].get(b"T").unwrap().as_str().unwrap(), b"email_field");
+    }
+}
+
+#[test]
+fn photos_inside_pdfs_lose_metadata_but_not_pixels() {
+    let photo = private_jpeg();
+    let hex: String = photo.iter().map(|b| format!("{b:02x}")).collect();
+    let mut wrapped = image_stream(
+        vec!["ASCIIHexDecode".into(), "DCTDecode".into()].into(),
+        (hex + ">").into_bytes(),
+    );
+    wrapped.dict.set(
+        "DecodeParms",
+        vec![Object::Null, dictionary! {"ColorTransform" => 1}.into()],
+    );
+    let mut unfinished = photo.clone();
+    unfinished.truncate(photo.len() - 2);
+    let clean_photo = image_bytes(ImageFormat::Jpeg);
+    let input = pdf_with(
+        vec![],
+        vec![
+            image_stream("DCTDecode".into(), photo.clone()),
+            wrapped,
+            image_stream("DCTDecode".into(), unfinished),
+            image_stream("DCTDecode".into(), clean_photo.clone()),
+        ],
+    );
+    let found = details::pdf(&input).unwrap();
+    let photos = section(&found, "Photos Inside");
+    assert_eq!(photos.fields.len(), 3);
+    assert!(photos.fields[0].value.contains("Location"), "{photos:?}");
+
+    let expected = image::load_from_memory(&photo).unwrap().into_rgb8();
+    for bytes in [
+        pdf_clean::clean(&input).unwrap(),
+        pdf_clean::merge([Ok(input)]).unwrap(),
+    ] {
+        assert!(details::pdf(&bytes).unwrap().is_empty());
+        let doc = Document::load_mem(&bytes).unwrap();
+        let images: Vec<_> = doc
+            .objects
+            .values()
+            .filter_map(|o| o.as_stream().ok())
+            .filter(|s| s.dict.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"Image"))
+            .collect();
+        assert_eq!(images.len(), 4);
+        for image in &images {
+            assert_eq!(image.filters().unwrap(), [b"DCTDecode"]);
+            for secret in [&b"SecretCam"[..], b"SecretNote"] {
+                assert!(!image.content.windows(secret.len()).any(|w| w == secret));
+            }
+            let pixels = image::load_from_memory(&image.content).unwrap().into_rgb8();
+            assert_eq!(pixels, expected);
+        }
+        assert!(images.iter().any(|i| i.content == clean_photo));
+        let parms = images.iter().filter(|i| i.dict.has(b"DecodeParms"));
+        assert_eq!(parms.count(), 1);
+    }
+}
+
+#[test]
+fn a_pdf_photo_that_cannot_be_cleaned_is_refused() {
+    let mut broken = private_jpeg();
+    broken.truncate(60);
+    let input = pdf_with(vec![], vec![image_stream("DCTDecode".into(), broken)]);
+    assert!(matches!(
+        pdf_clean::clean(&input),
+        Err(Error::Invalid(message)) if message.contains("photo")
+    ));
+}
+
 struct Scratch(PathBuf);
 impl Scratch {
     fn new() -> Self {

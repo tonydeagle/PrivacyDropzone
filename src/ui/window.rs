@@ -286,10 +286,15 @@ fn inspect_pdf(bytes: &[u8]) -> FileMetadata {
         .objects
         .values()
         .any(|obj| obj.type_name().ok() == Some(b"Metadata"));
+    // Comments and embedded photos can be all the metadata a PDF has.
+    let has_metadata = has_info
+        || has_id
+        || has_xmp
+        || processor::details::pdf(bytes).is_ok_and(|details| !details.is_empty());
     let pages = doc.get_pages().len();
     FileMetadata::Pdf(PdfMetadataSummary {
         pages,
-        has_metadata: has_info || has_id || has_xmp,
+        has_metadata,
         encrypted,
     })
 }

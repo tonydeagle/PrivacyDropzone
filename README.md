@@ -23,7 +23,7 @@ HEIC and video support is new in 1.2, which is [in beta](https://github.com/tony
 - **Lossless image stripping.** Keeps only what JPEG, PNG and WebP need to display the image (pixels, colour profile, transparency, animation) and removes everything else: EXIF, XMP, IPTC, C2PA content credentials, comments, thumbnails and vendor data. Pixels are not re-encoded. The rotation tag is kept so photos stay upright, and Ultra HDR photos keep only their main picture.
 - **HEIC photos.** Keeps the main picture, its transparency and its standard HDR version, and removes everything else: Exif, XMP, thumbnails, depth maps, portrait masks, Apple's older HDR gain map, motion photo clips and any additional pictures in the file.
 - **MP4 and MOV videos.** Removes location, dates, device details and vendor data, plus whole data tracks such as GoPro telemetry, timecode and iPhone face-detection data. Subtitles stay, unless they are a drone's GPS log. Picture and sound are copied bit for bit, and videos are never loaded into memory whole.
-- **PDF scrubbing.** Removes the document info dictionary, XMP metadata, document ID and editor private data, then saves with object-stream compression.
+- **PDF scrubbing.** Removes the document info dictionary, XMP metadata, document ID, editor private data, the names and dates on comments, and the metadata of JPEG photos inside the PDF, then saves with object-stream compression.
 - **Shows what it finds.** Each queued file is labelled with what it contains, such as GPS location or PDF metadata. Click a file to see everything in it: coordinates, dates, camera and serial numbers, authors, XMP and more.
 - **Convert and compress.** Switch on Convert images and Clean also converts JPEG, PNG and WebP images to JPG or WebP, with a quality slider and an optional maximum size.
 - **Merge PDFs** into one `merged_clean.pdf`, in the order you choose.
@@ -85,6 +85,8 @@ sudo install -Dm644 data/icons/$id.svg /usr/local/share/icons/hicolor/scalable/a
 - Data that an encoder writes inside the compressed picture itself is not changed. Some cameras put settings there, and removing it would mean rewriting the video.
 - Cleaning an iPhone photo or video breaks its Live Photo pairing, which relies on a shared ID.
 - 360° videos may lose the tag that makes players show them as 360°.
+- In PDFs, the text of comments stays, and so do attached files, digital signature details and any metadata in JPEG 2000 images.
+- PDFs containing a JPEG too damaged to clean are refused rather than partly cleaned.
 - Fragmented (streaming-style) videos that carry a separate data track are refused rather than partly cleaned.
 
 ## Command line
