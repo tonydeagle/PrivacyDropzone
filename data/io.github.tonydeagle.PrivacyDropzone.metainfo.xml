@@ -79,6 +79,20 @@
   </supports>
 
   <releases>
+    <release version="1.2.0" date="2026-12-29">
+      <description>
+        <p>iPhone photos, videos, and more thorough PDF cleaning.</p>
+        <ul>
+          <li>Clean HEIC and HEIF photos, the format iPhones use, without re-encoding them</li>
+          <li>Clean MP4, MOV and M4V videos, including GPS and sensor tracks recorded by phones, action cameras and drones</li>
+          <li>PDF comments, highlights and other markup lose their author names and dates; the comments themselves stay</li>
+          <li>JPEG photos inside PDFs lose their location, camera details and other metadata, without re-encoding them</li>
+          <li>PDFs containing a photo too damaged to clean are refused instead of partly cleaned</li>
+          <li>The Flatpak explains which folders it can open when it cannot find a file</li>
+          <li>File manager actions cover the new formats; if you installed them with an earlier version, install them again from the app</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.2.0~beta2" type="development" date="2026-12-29">
       <description>
         <p>Second beta: more thorough PDF cleaning.</p>
